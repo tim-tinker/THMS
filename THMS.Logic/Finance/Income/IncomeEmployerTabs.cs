@@ -14,15 +14,21 @@ namespace THMS.Logic.Finance.Income
         public const string UnassignedCaption = "No employer";
         public const string PayslipsSoFar = "Payslips so far";
         public const string FiledW2 = "W-2";
+        public const string Filed1099R = "1099-R";
+
+        public static string DistributionKey(string payer) =>
+            "1099-r:" + payer.Trim().ToLowerInvariant();
 
         public static IReadOnlyList<IncomeEmployerTab> Build(
             IEnumerable<FormW2> forms,
-            IEnumerable<Payslip> payslips)
+            IEnumerable<Payslip> payslips,
+            IEnumerable<Form1099R>? distributions = null)
         {
             ArgumentNullException.ThrowIfNull(forms);
             ArgumentNullException.ThrowIfNull(payslips);
             var formList = forms.ToList();
             var slipList = payslips.ToList();
+            var distributionList = distributions?.ToList() ?? [];
             var display = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var form in formList)
                 Remember(display, form.Employer);
@@ -43,7 +49,64 @@ namespace THMS.Logic.Finance.Income
 
             if (unassigned.Count > 0 && home is null)
                 pages.Add(Page(UnassignedCaption, "", [], unassigned));
-            return pages;
+            return Merge(pages, DistributionPages(distributionList, pages));
+        }
+
+        private static List<IncomeEmployerTab> DistributionPages(
+            IReadOnlyList<Form1099R> forms,
+            IReadOnlyList<IncomeEmployerTab> employment)
+        {
+            var taken = new HashSet<string>(employment.Select(page => page.Caption), StringComparer.OrdinalIgnoreCase);
+            var display = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var form in forms)
+                Remember(display, form.Payer);
+            return display.Keys
+                .OrderBy(key => display[key], StringComparer.OrdinalIgnoreCase)
+                .Select(key =>
+                {
+                    var payer = display[key];
+                    var caption = taken.Contains(payer) ? payer + " (1099-R)" : payer;
+                    var rows = forms
+                        .Where(form => SameEmployer(form.Payer, key))
+                        .OrderByDescending(form => form.TaxYear)
+                        .ThenByDescending(form => form.ModifiedOn)
+                        .ThenByDescending(form => form.CreatedOn)
+                        .Select(form => new IncomeYearRow
+                        {
+                            DistributionId = form.Id,
+                            Year = form.TaxYear,
+                            Record = Filed1099R,
+                            GrossDistribution = form.GrossDistribution,
+                            TaxableAmount = form.TaxableAmount,
+                            TaxableAmountNotDetermined = form.TaxableAmountNotDetermined,
+                            FederalWithheld = form.FederalIncomeTaxWithheld,
+                            DistributionCode = form.DistributionCode
+                        })
+                        .ToList();
+                    return new IncomeEmployerTab
+                    {
+                        Key = DistributionKey(payer),
+                        Caption = caption,
+                        Payer = payer,
+                        IsDistribution = true,
+                        Years = rows
+                    };
+                })
+                .ToList();
+        }
+
+        private static List<IncomeEmployerTab> Merge(
+            List<IncomeEmployerTab> employment,
+            List<IncomeEmployerTab> distributions)
+        {
+            var unassigned = employment.Where(page => page.Caption == UnassignedCaption).ToList();
+            var named = employment
+                .Where(page => page.Caption != UnassignedCaption)
+                .Concat(distributions)
+                .OrderBy(page => page.Caption, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            named.AddRange(unassigned);
+            return named;
         }
 
         private static void Remember(Dictionary<string, string> display, string employer)

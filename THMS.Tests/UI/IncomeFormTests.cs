@@ -135,7 +135,11 @@ namespace THMS.Tests.UI
 
             Assert.That(form.Controls.Find("AddPayslip", true).OfType<Button>().Single().Text, Is.EqualTo("Add payslip"));
             Assert.That(form.Controls.Find("AddFormW2", true).OfType<Button>().Single().Text, Is.EqualTo("Add W-2"));
+            Assert.That(form.Controls.Find("AddForm1099R", true).OfType<Button>().Single().Text, Is.EqualTo("Add 1099-R"));
             var addW2 = form.Controls.Find("AddFormW2", true).Single();
+            var add1099 = form.Controls.Find("AddForm1099R", true).Single();
+            Assert.That(add1099.Parent, Is.SameAs(addW2.Parent));
+            Assert.That(add1099.Left, Is.GreaterThan(addW2.Right));
             var addPayslip = form.Controls.Find("AddPayslip", true).Single();
             Assert.That(addW2.Parent?.Parent, Is.SameAs(years.Parent));
             Assert.That(addPayslip.Parent?.Parent, Is.SameAs(payslips.Parent));
@@ -221,6 +225,66 @@ namespace THMS.Tests.UI
                 new DateTime(2026, 1, 31),
                 new DateTime(2026, 1, 15)
             }));
+        }
+
+        [Test]
+        [Apartment(ApartmentState.STA)]
+        public void DistributionTab_ListsThe1099RBesideTheW2()
+        {
+            var income = new IncomeOrchestrator(new InMemoryIncomeDataStore());
+            income.Save(new THMS.Domain.Finance.Income.FormW2
+            {
+                PersonId = PersonId,
+                TaxYear = 2025,
+                Employer = "Contoso",
+                Wages = 80000m
+            });
+            income.Save(new THMS.Domain.Finance.Income.Form1099R
+            {
+                PersonId = PersonId,
+                TaxYear = 2025,
+                Payer = "Vanguard",
+                GrossDistribution = 18000m,
+                TaxableAmount = 15000m,
+                FederalIncomeTaxWithheld = 1200m,
+                DistributionCode = "7"
+            });
+
+            using var form = new IncomeForm(income);
+            form.Show();
+            var tabs = form.Controls.OfType<TabControl>().Single();
+            Assert.That(tabs.TabPages.Cast<TabPage>().Select(page => page.Text), Is.EqualTo(new[] { "Contoso", "Vanguard" }));
+
+            tabs.SelectedTab = tabs.TabPages.Cast<TabPage>().Single(page => page.Text == "Vanguard");
+            var years = (DataGridView)form.Controls.Find("Years", true).Single();
+            var row = years.Rows.Cast<DataGridViewRow>().Select(item => (IncomeYearRow)item.DataBoundItem!).Single();
+            Assert.That(row.Record, Is.EqualTo("1099-R"));
+            Assert.That(row.Year, Is.EqualTo(2025));
+            Assert.That(row.GrossDistribution, Is.EqualTo(18000m));
+            Assert.That(row.TaxableAmount, Is.EqualTo(15000m));
+            Assert.That(row.FederalWithheld, Is.EqualTo(1200m));
+            Assert.That(row.DistributionCode, Is.EqualTo("7"));
+            Assert.That(form.Controls.Find("AddPayslip", true).Single().Enabled, Is.False);
+
+            var people = new HouseholdPersonOrchestrator(new InMemoryHouseholdPersonStore());
+            var person = new THMS.Domain.Household.HouseholdPerson { Name = "Alex" };
+            people.Save(person);
+            using var dialog = new Form1099RDialog(income, null, null, null, [person], null, people);
+            dialog.Show();
+            ((NumericUpDown)dialog.Controls.Find("TaxYear", true).Single()).Value = 2024;
+            ((TextBox)dialog.Controls.Find("Payer", true).Single()).Text = "Vanguard";
+            ((NumericUpDown)dialog.Controls.Find("GrossDistribution", true).Single()).Value = 9000m;
+            ((NumericUpDown)dialog.Controls.Find("TaxableAmount", true).Single()).Value = 9000m;
+            ((NumericUpDown)dialog.Controls.Find("FederalIncomeTaxWithheld", true).Single()).Value = 400m;
+            ((TextBox)dialog.Controls.Find("DistributionCode", true).Single()).Text = "7";
+            ((Button)dialog.Controls.Find("Save", true).Single()).PerformClick();
+
+            var saved = income.GetForm1099R(dialog.FormId);
+            Assert.That(saved, Is.Not.Null);
+            Assert.That(saved!.PersonId, Is.EqualTo(person.Id));
+            Assert.That(saved.Payer, Is.EqualTo("Vanguard"));
+            Assert.That(saved.GrossDistribution, Is.EqualTo(9000m));
+            Assert.That(saved.FederalIncomeTaxWithheld, Is.EqualTo(400m));
         }
 
         [Test]

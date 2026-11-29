@@ -105,6 +105,31 @@ namespace THMS.Logic.Orchestrators
 
         public void DeleteFormW2(Guid id) => _income.DeleteFormW2(id);
 
+        public IReadOnlyList<Form1099R> GetForm1099Rs() => _income.GetForm1099Rs();
+
+        public Form1099R? GetForm1099R(Guid id) => _income.GetForm1099R(id);
+
+        public void Save(Form1099R form)
+        {
+            ArgumentNullException.ThrowIfNull(form);
+            form.Payer = form.Payer.Trim();
+            form.DistributionCode = form.DistributionCode.Trim();
+            if (form.Payer.Length == 0)
+                throw new InvalidOperationException("Payer is required.");
+            if (form.PersonId == Guid.Empty)
+                throw new InvalidOperationException("Person is required.");
+            if (form.TaxYear < 1950 || form.TaxYear > 2100)
+                throw new InvalidOperationException("Tax year must be from 1950 through 2100.");
+            if (form.DistributionCode.Length > 20)
+                throw new InvalidOperationException("Distribution code must be 20 characters or fewer.");
+            RequireNonNegative(form.GrossDistribution, "Gross distribution");
+            RequireNonNegative(form.TaxableAmount, "Taxable amount");
+            RequireNonNegative(form.FederalIncomeTaxWithheld, "Federal income tax withheld");
+            _income.Save(form);
+        }
+
+        public void DeleteForm1099R(Guid id) => _income.DeleteForm1099R(id);
+
         private static void RequireNonNegative(decimal amount, string name)
         {
             if (amount < 0m)

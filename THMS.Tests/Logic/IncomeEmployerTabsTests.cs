@@ -63,6 +63,41 @@ namespace THMS.Tests.Logic
             Assert.That(pages[^1].Years.Single().GrossSoFar, Is.EqualTo(10m));
         }
 
+        [Test]
+        public void Build_PutsA1099RBesideTheEmployers_AndKeepsASharedNameDistinct()
+        {
+            var pages = IncomeEmployerTabs.Build(
+                [new FormW2 { TaxYear = 2025, Employer = "Fidelity", Wages = 1m }],
+                [],
+                [
+                    new Form1099R
+                    {
+                        TaxYear = 2025,
+                        Payer = "Fidelity",
+                        GrossDistribution = 12000m,
+                        TaxableAmount = 12000m,
+                        FederalIncomeTaxWithheld = 800m,
+                        DistributionCode = "7"
+                    },
+                    new Form1099R
+                    {
+                        TaxYear = 2024,
+                        Payer = "Vanguard",
+                        GrossDistribution = 5000m,
+                        TaxableAmountNotDetermined = true
+                    }
+                ]);
+
+            Assert.That(pages.Select(page => page.Caption), Is.EqualTo(new[] { "Fidelity", "Fidelity (1099-R)", "Vanguard" }));
+            var fidelity = pages.Single(page => page.Caption == "Fidelity (1099-R)");
+            Assert.That(fidelity.IsDistribution, Is.True);
+            Assert.That(fidelity.Payer, Is.EqualTo("Fidelity"));
+            Assert.That(fidelity.Years.Single().Record, Is.EqualTo("1099-R"));
+            Assert.That(fidelity.Years.Single().GrossDistribution, Is.EqualTo(12000m));
+            Assert.That(fidelity.Years.Single().FederalWithheld, Is.EqualTo(800m));
+            Assert.That(pages.Single(page => page.Caption == "Vanguard").Years.Single().TaxableAmountText, Is.EqualTo("Not determined"));
+        }
+
         private static Payslip Slip(string employer, DateTime payDate, decimal gross, decimal grossYearToDate, decimal traditionalYearToDate) => new()
         {
             Employer = employer,

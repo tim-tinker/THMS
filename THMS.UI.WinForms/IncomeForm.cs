@@ -35,7 +35,13 @@ namespace THMS.UI.WinForms
             TextAlign = ContentAlignment.MiddleLeft,
             UseMnemonic = false
         };
-        private readonly Panel _yearButtons = new() { Dock = DockStyle.Bottom, BackColor = Color.White };
+        private readonly FlowLayoutPanel _yearButtons = new()
+        {
+            Dock = DockStyle.Bottom,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Color.White
+        };
         private readonly Panel _payslipButtons = new() { Dock = DockStyle.Bottom, BackColor = Color.White };
         private const int SplitterWidthDip = 12;
         private int? _splitterDistance;
@@ -70,7 +76,11 @@ namespace THMS.UI.WinForms
                 MoneyText(nameof(IncomeYearRow.Traditional401kText), "Traditional 401(k)"),
                 MoneyText(nameof(IncomeYearRow.Roth401kText), "Roth 401(k)"),
                 MoneyText(nameof(IncomeYearRow.HsaText), "HSA"),
-                MoneyText(nameof(IncomeYearRow.GrossSoFarText), "Gross so far"));
+                MoneyText(nameof(IncomeYearRow.GrossSoFarText), "Gross so far"),
+                MoneyText(nameof(IncomeYearRow.GrossDistributionText), "Gross distribution"),
+                MoneyText(nameof(IncomeYearRow.TaxableAmountText), "Taxable"),
+                MoneyText(nameof(IncomeYearRow.FederalWithheldText), "Federal withheld"),
+                TextColumn(nameof(IncomeYearRow.DistributionCode), "Code"));
             _years.CellDoubleClick += (_, e) =>
             {
                 if (e.RowIndex >= 0)
@@ -84,7 +94,7 @@ namespace THMS.UI.WinForms
             UseMenu(
                 _years,
                 () => SelectedYear() is not null,
-                () => SelectedYear()?.FormId is not null,
+                () => SelectedYear() is { IsPlaceholder: false },
                 ("Edit", EditYear),
                 ("Delete", DeleteYear));
 
@@ -110,9 +120,12 @@ namespace THMS.UI.WinForms
 
             var addForm = new ThmsButton { Text = "Add W-2", Name = "AddFormW2", Margin = Padding.Empty };
             addForm.Click += (_, _) => EditForm(null, SelectedYear() is { IsPlaceholder: true } row ? row.Year : null);
+            var addDistribution = new ThmsButton { Text = "Add 1099-R", Name = "AddForm1099R", Margin = new Padding(8, 0, 0, 0) };
+            addDistribution.Click += (_, _) => EditDistribution(null, SelectedPage() is { IsDistribution: true } ? SelectedYear()?.Year : null);
             var addPayslip = new ThmsButton { Text = "Add payslip", Name = "AddPayslip", Margin = Padding.Empty };
             addPayslip.Click += (_, _) => EditPayslip(null);
             _yearButtons.Controls.Add(addForm);
+            _yearButtons.Controls.Add(addDistribution);
             _payslipButtons.Controls.Add(addPayslip);
             _payslipHeading.Font = new Font(Font.FontFamily, Font.Size + 2f, FontStyle.Bold);
 
@@ -207,11 +220,17 @@ namespace THMS.UI.WinForms
         {
             var pad = LogicalToDeviceUnits(8);
             bar.Padding = new Padding(pad);
+            var height = 0;
+            foreach (Control button in bar.Controls)
+                height = Math.Max(height, button.GetPreferredSize(Size.Empty).Height);
+            bar.Height = height + bar.Padding.Vertical;
+            if (bar is FlowLayoutPanel)
+                return;
+
             if (bar.Controls.Count == 0)
                 return;
-            var button = bar.Controls[0];
-            button.Location = new Point(pad, pad);
-            bar.Height = button.GetPreferredSize(Size.Empty).Height + bar.Padding.Vertical;
+            var single = bar.Controls[0];
+            single.Location = new Point(pad, pad);
         }
 
         private void OnSplitSized()
@@ -267,8 +286,8 @@ namespace THMS.UI.WinForms
             year ??= SelectedYear()?.Year;
             payslipId ??= SelectedPayslip()?.Id;
             FillPersonChoices();
-            var (slips, forms) = VisibleDocuments();
-            var pages = IncomeEmployerTabs.Build(forms, slips);
+            var (slips, forms, distributions) = VisibleDocuments();
+            var pages = IncomeEmployerTabs.Build(forms, slips, distributions);
 
             _suspend = true;
             _holdingSplitter = true;
@@ -371,8 +390,16 @@ namespace THMS.UI.WinForms
         private void ShowPayslips(Guid? keepId = null)
         {
             var page = SelectedPage();
+            var distribution = page?.IsDistribution == true;
+            _yearNote.Text = distribution
+                ? "A 1099-R is the year's record from the payer. It has no payslips."
+                : "A year before its W-2 uses the latest payslip's year-to-date amounts. Wages and Social Security wages stay blank.";
+            if (_payslipButtons.Controls.Find("AddPayslip", false).FirstOrDefault() is Control addPayslip)
+                addPayslip.Enabled = !distribution;
             var year = SelectedYear()?.Year;
-            var rows = _income.GetPayslips()
+            var rows = distribution
+                ? new List<PayslipListRow>()
+                : _income.GetPayslips()
                 .Where(slip => page is not null && page.PayslipIds.Contains(slip.Id) && slip.PayDate.Year == year)
                 .OrderByDescending(slip => slip.PayDate)
                 .ThenByDescending(slip => slip.CreatedOn)
@@ -424,6 +451,12 @@ namespace THMS.UI.WinForms
             var row = SelectedYear();
             if (row is null)
                 return;
+            if (row.DistributionId is Guid distributionId)
+            {
+                EditDistribution(_income.GetForm1099R(distributionId), null);
+                return;
+            }
+
             if (row.FormId is null)
             {
                 EditForm(null, row.Year);
@@ -431,6 +464,25 @@ namespace THMS.UI.WinForms
             }
 
             EditForm(_income.GetFormW2(row.FormId.Value), null);
+        }
+
+        private void EditDistribution(Form1099R? existing, int? taxYear)
+        {
+            var page = SelectedPage();
+            using var dialog = new Form1099RDialog(
+                _income,
+                existing,
+                taxYear,
+                existing is null && page is { IsDistribution: true } ? page.Payer : null,
+                _people.GetAll(),
+                SelectedPersonId(),
+                _people);
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+            var saved = _income.GetForm1099R(dialog.FormId);
+            if (saved?.PersonId is Guid personId && personId != Guid.Empty)
+                _personKeep = personId;
+            Reload(saved is null ? null : IncomeEmployerTabs.DistributionKey(saved.Payer), saved?.TaxYear);
         }
 
         private void EditForm(FormW2? existing, int? taxYear)
@@ -470,7 +522,8 @@ namespace THMS.UI.WinForms
             var keepUnassigned = _personKeep is null && _person.SelectedItem is PersonChoice { Id: null };
             _personKeep = null;
             var unassigned = _income.GetPayslips().Any(slip => slip.PersonId == Guid.Empty)
-                || _income.GetFormW2s().Any(form => form.PersonId == Guid.Empty);
+                || _income.GetFormW2s().Any(form => form.PersonId == Guid.Empty)
+                || _income.GetForm1099Rs().Any(form => form.PersonId == Guid.Empty);
             _suspend = true;
             try
             {
@@ -513,18 +566,27 @@ namespace THMS.UI.WinForms
             }
         }
 
-        private (IReadOnlyList<Payslip> Payslips, IReadOnlyList<FormW2> Forms) VisibleDocuments()
+        private (IReadOnlyList<Payslip> Payslips, IReadOnlyList<FormW2> Forms, IReadOnlyList<Form1099R> Distributions) VisibleDocuments()
         {
             var slips = _income.GetPayslips();
             var forms = _income.GetFormW2s();
+            var distributions = _income.GetForm1099Rs();
             var people = _people.GetAll();
             if (people.Count == 0)
-                return (slips, forms);
+                return (slips, forms, distributions);
             if (SelectedPersonId() is Guid id)
-                return PersonIncome.ForSelection(slips, forms, id, people.Count, null);
+            {
+                var selected = PersonIncome.ForSelection(slips, forms, id, people.Count, null);
+                return (
+                    selected.Payslips,
+                    selected.Forms,
+                    distributions.Where(form => PersonIncome.BelongsTo(form.PersonId, id, people.Count)).ToList());
+            }
+
             return (
                 slips.Where(slip => slip.PersonId == Guid.Empty).ToList(),
-                forms.Where(form => form.PersonId == Guid.Empty).ToList());
+                forms.Where(form => form.PersonId == Guid.Empty).ToList(),
+                distributions.Where(form => form.PersonId == Guid.Empty).ToList());
         }
 
         private Guid? SelectedPersonId() => (_person.SelectedItem as PersonChoice)?.Id;
@@ -557,25 +619,31 @@ namespace THMS.UI.WinForms
         private void DeleteYear()
         {
             var row = SelectedYear();
-            if (row?.FormId is not Guid id)
+            if (row is null || row.IsPlaceholder)
                 return;
+            var title = row.DistributionId is null ? "Delete W-2" : "Delete 1099-R";
             if (MessageBox.Show(
                     this,
-                    $"Delete the {row.Year} W-2?",
-                    "Delete W-2",
+                    $"Delete the {row.Year} {row.Record}?",
+                    title,
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning,
                     MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
 
-            _income.DeleteFormW2(id);
+            if (row.DistributionId is Guid distributionId)
+                _income.DeleteForm1099R(distributionId);
+            else if (row.FormId is Guid id)
+                _income.DeleteFormW2(id);
             Reload();
         }
 
         private string? PrefillEmployer()
         {
-            var caption = SelectedPage()?.Caption;
-            return caption is null || caption == IncomeEmployerTabs.UnassignedCaption ? null : caption;
+            var page = SelectedPage();
+            if (page is null || page.IsDistribution || page.Caption == IncomeEmployerTabs.UnassignedCaption)
+                return null;
+            return page.Caption;
         }
 
         private IncomeEmployerTab? SelectedPage() => _tabs.SelectedTab?.Tag as IncomeEmployerTab;

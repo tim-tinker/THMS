@@ -6,6 +6,7 @@ namespace THMS.Data.Stores
     {
         private readonly List<Payslip> _payslips = [];
         private readonly List<FormW2> _forms = [];
+        private readonly List<Form1099R> _distributions = [];
 
         public void Save(Payslip payslip)
         {
@@ -60,6 +61,36 @@ namespace THMS.Data.Stores
         public void DeleteFormW2(Guid id)
         {
             _forms.RemoveAll(item => item.Id == id);
+            FinanceDataRevision.NoteChanged();
+        }
+
+        public void Save(Form1099R form)
+        {
+            ArgumentNullException.ThrowIfNull(form);
+            if (form.Id == Guid.Empty)
+                form.Id = Guid.NewGuid();
+            form.ModifiedOn = DateTime.UtcNow;
+
+            var index = _distributions.FindIndex(item => item.Id == form.Id);
+            if (index >= 0)
+                _distributions[index] = form;
+            else
+                _distributions.Add(form);
+            FinanceDataRevision.NoteChanged();
+        }
+
+        public Form1099R? GetForm1099R(Guid id) => _distributions.FirstOrDefault(item => item.Id == id);
+
+        public IReadOnlyList<Form1099R> GetForm1099Rs() =>
+            _distributions
+                .OrderByDescending(item => item.TaxYear)
+                .ThenBy(item => item.Payer, StringComparer.OrdinalIgnoreCase)
+                .ThenByDescending(item => item.CreatedOn)
+                .ToList();
+
+        public void DeleteForm1099R(Guid id)
+        {
+            _distributions.RemoveAll(item => item.Id == id);
             FinanceDataRevision.NoteChanged();
         }
     }

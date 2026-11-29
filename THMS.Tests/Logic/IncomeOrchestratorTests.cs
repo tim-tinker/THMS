@@ -187,6 +187,62 @@ namespace THMS.Tests.Logic
             }
         }
 
+        [Test]
+        public void Save_RejectsA1099RWithoutAPayer()
+        {
+            var income = new IncomeOrchestrator(new InMemoryIncomeDataStore());
+
+            var error = Assert.Throws<InvalidOperationException>(() => income.Save(new Form1099R
+            {
+                PersonId = PersonId,
+                TaxYear = 2025,
+                Payer = "  ",
+                GrossDistribution = 1m
+            }));
+
+            Assert.That(error!.Message, Does.Contain("Payer"));
+            Assert.That(income.GetForm1099Rs(), Is.Empty);
+        }
+
+        [Test]
+        public void SqliteStore_RoundTripsA1099R()
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"thms-1099r-{Guid.NewGuid():N}.db");
+            try
+            {
+                var store = new SQLiteIncomeDataStore(path);
+                var form = new Form1099R
+                {
+                    PersonId = PersonId,
+                    TaxYear = 2025,
+                    Payer = "Vanguard",
+                    GrossDistribution = 18000.25m,
+                    TaxableAmount = 15000.50m,
+                    TaxableAmountNotDetermined = false,
+                    FederalIncomeTaxWithheld = 1200.75m,
+                    DistributionCode = "7"
+                };
+                store.Save(form);
+
+                var loaded = new SQLiteIncomeDataStore(path).GetForm1099R(form.Id);
+
+                Assert.That(loaded, Is.Not.Null);
+                Assert.That(loaded!.Payer, Is.EqualTo("Vanguard"));
+                Assert.That(loaded.TaxYear, Is.EqualTo(2025));
+                Assert.That(loaded.GrossDistribution, Is.EqualTo(18000.25m));
+                Assert.That(loaded.TaxableAmount, Is.EqualTo(15000.50m));
+                Assert.That(loaded.FederalIncomeTaxWithheld, Is.EqualTo(1200.75m));
+                Assert.That(loaded.DistributionCode, Is.EqualTo("7"));
+                Assert.That(loaded.PersonId, Is.EqualTo(PersonId));
+            }
+            finally
+            {
+                SqliteConnection.ClearAllPools();
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+        }
+
         private static readonly Guid PersonId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
 
         private static Payslip Slip(DateTime payDate, decimal gross, decimal grossYearToDate) => new()

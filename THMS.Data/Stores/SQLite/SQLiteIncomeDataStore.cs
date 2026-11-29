@@ -9,6 +9,7 @@ namespace THMS.Data.Stores.SQLite
         private readonly string _connectionString;
         private readonly PayslipsTable _payslips = new();
         private readonly FormW2sTable _forms = new();
+        private readonly Form1099RsTable _distributions = new();
 
         public SQLiteIncomeDataStore(string databasePath)
         {
@@ -16,6 +17,7 @@ namespace THMS.Data.Stores.SQLite
             using var conn = Open();
             _payslips.InitializeSchema(conn);
             _forms.InitializeSchema(conn);
+            _distributions.InitializeSchema(conn);
         }
 
         public void Save(Payslip payslip)
@@ -75,6 +77,36 @@ namespace THMS.Data.Stores.SQLite
         {
             using var conn = Open();
             _forms.Delete(conn, id);
+            FinanceDataRevision.NoteChanged();
+        }
+
+        public void Save(Form1099R form)
+        {
+            ArgumentNullException.ThrowIfNull(form);
+            if (form.Id == Guid.Empty)
+                form.Id = Guid.NewGuid();
+            form.ModifiedOn = DateTime.UtcNow;
+            using var conn = Open();
+            _distributions.Upsert(conn, form);
+            FinanceDataRevision.NoteChanged();
+        }
+
+        public Form1099R? GetForm1099R(Guid id)
+        {
+            using var conn = Open();
+            return _distributions.Get(conn, id);
+        }
+
+        public IReadOnlyList<Form1099R> GetForm1099Rs()
+        {
+            using var conn = Open();
+            return _distributions.GetAll(conn);
+        }
+
+        public void DeleteForm1099R(Guid id)
+        {
+            using var conn = Open();
+            _distributions.Delete(conn, id);
             FinanceDataRevision.NoteChanged();
         }
 

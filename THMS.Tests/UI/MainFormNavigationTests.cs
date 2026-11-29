@@ -33,6 +33,7 @@ namespace THMS.Tests.UI
             Assert.That(texts[planning - 1], Is.EqualTo("Income"));
             Assert.That(texts[planning - 2], Is.EqualTo("Assets"));
             Assert.That(texts[planning + 1], Is.EqualTo("401(k)"));
+            Assert.That(texts[planning + 2], Is.EqualTo("W-4"));
         }
 
         private static IEnumerable<Control> All(Control root)

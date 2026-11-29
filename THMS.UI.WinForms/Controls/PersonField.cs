@@ -19,13 +19,18 @@ namespace THMS.UI.WinForms.Controls
         };
         private readonly ThmsButton _add = new() { Name = "AddPerson", Text = "Add person", AutoSize = false };
         private bool _placing;
+        private bool _loading;
         private List<HouseholdPerson> _loaded = [];
+
+        public event EventHandler? PersonChanged;
 
         public PersonField(HouseholdPersonOrchestrator? store, IReadOnlyList<HouseholdPerson>? people, Guid selectedId)
         {
             _store = store;
             _add.Enabled = store is not null;
             _add.Click += (_, _) => AddPerson();
+            _person.SelectedIndexChanged += (_, _) => NotifyPersonChanged();
+            _person.TextChanged += (_, _) => NotifyPersonChanged();
             Controls.Add(_person);
             Controls.Add(_add);
             Resize += (_, _) => Place();
@@ -35,6 +40,21 @@ namespace THMS.UI.WinForms.Controls
         }
 
         public void SelectPerson(Guid id) => Select(id);
+
+        public Guid? SelectedPersonId
+        {
+            get
+            {
+                var name = _person.Text.Trim();
+                if (name.Length == 0)
+                    return null;
+                if (_person.SelectedItem is HouseholdPerson selected
+                    && string.Equals(selected.Name, name, StringComparison.OrdinalIgnoreCase))
+                    return selected.Id;
+                return _loaded.FirstOrDefault(person =>
+                    string.Equals(person.Name, name, StringComparison.OrdinalIgnoreCase))?.Id;
+            }
+        }
 
         public Guid Resolve()
         {
@@ -72,22 +92,36 @@ namespace THMS.UI.WinForms.Controls
 
         private void LoadPeople(IReadOnlyList<HouseholdPerson>? seed)
         {
-            _loaded = (_store?.GetAll() ?? seed ?? []).ToList();
-            var text = _person.Text;
-            _person.BeginUpdate();
+            _loading = true;
             try
             {
-                _person.Items.Clear();
-                foreach (var person in _loaded)
-                    _person.Items.Add(person);
+                _loaded = (_store?.GetAll() ?? seed ?? []).ToList();
+                var text = _person.Text;
+                _person.BeginUpdate();
+                try
+                {
+                    _person.Items.Clear();
+                    foreach (var person in _loaded)
+                        _person.Items.Add(person);
+                }
+                finally
+                {
+                    _person.EndUpdate();
+                }
+
+                if (text.Length > 0)
+                    _person.Text = text;
             }
             finally
             {
-                _person.EndUpdate();
+                _loading = false;
             }
+        }
 
-            if (text.Length > 0)
-                _person.Text = text;
+        private void NotifyPersonChanged()
+        {
+            if (!_loading)
+                PersonChanged?.Invoke(this, EventArgs.Empty);
         }
 
         private void Select(Guid id)

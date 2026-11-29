@@ -210,6 +210,7 @@ namespace THMS.Tests.Logic
             _ = new SQLiteRetirement401kMatchStore(path);
             _ = new SQLiteRetirement401kBirthYearStore(path);
             _ = new SQLiteHouseholdPersonStore(path);
+            _ = new SQLiteWithholdingStore(path);
         }
     }
 }

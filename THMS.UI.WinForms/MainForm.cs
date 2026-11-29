@@ -18,6 +18,7 @@ namespace THMS.UI
         private readonly PlaidTransactionOrchestrator _plaidSync = new();
         private CancellationTokenSource? _plaidSyncCts;
         private Retirement401kDialog? _retirement401k;
+        private WithholdingDialog? _withholding;
 
         /// <summary>Designer only.</summary>
         public MainForm()
@@ -74,6 +75,7 @@ namespace THMS.UI
 
             AddSectionLabel("Planning");
             AddPlanningCalculator("401(k)", ShowRetirement401k);
+            AddPlanningCalculator("W-4", ShowWithholding);
         }
 
         private void OnLoad(object sender, EventArgs e)
@@ -92,6 +94,7 @@ namespace THMS.UI
         {
             _plaidSyncCts?.Cancel();
             _retirement401k?.Dispose();
+            _withholding?.Dispose();
         }
 
         private async Task RunStartupPlaidSyncAsync()
@@ -264,6 +267,13 @@ namespace THMS.UI
             if (_retirement401k is null || _retirement401k.IsDisposed)
                 _retirement401k = new Retirement401kDialog();
             _retirement401k.ShowDialog(this);
+        }
+
+        private void ShowWithholding(object? sender, EventArgs e)
+        {
+            if (_withholding is null || _withholding.IsDisposed)
+                _withholding = new WithholdingDialog();
+            _withholding.ShowDialog(this);
         }
 
         private void AddEmbeddedForm(string label, BaseEmbeddedForm embeddedForm)
