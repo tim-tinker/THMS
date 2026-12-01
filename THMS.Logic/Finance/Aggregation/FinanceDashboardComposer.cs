@@ -1,4 +1,5 @@
 using THMS.Domain.Finance.Accounts;
+using THMS.Domain.Finance.Planning;
 using THMS.Domain.Finance.Transactions;
 using THMS.Logic.Finance.Budget;
 using THMS.Logic.Finance.Categories;
@@ -25,7 +26,9 @@ namespace THMS.Logic.Finance.Aggregation
             IReadOnlyList<RecurringSingleTransactionRule> recurringSingles,
             IReadOnlyList<UnifiedTransactionView> forecast,
             IReadOnlyList<ExpenseCategory> categories,
-            IReadOnlyList<CashContribution>? activity = null)
+            IReadOnlyList<CashContribution>? activity = null,
+            IReadOnlyList<RecurringTransferRule>? paymentPlans = null,
+            IReadOnlyList<AccountStatement>? statements = null)
         {
             var today = asOf.Date;
             var names = accounts.ToDictionary(a => a.Id, a => a.Name);
@@ -41,6 +44,14 @@ namespace THMS.Logic.Finance.Aggregation
                 activePeriods,
                 categories,
                 activity);
+            var plan = SpendingPlan.Compute(
+                today,
+                budgetRules,
+                activePeriods,
+                categories,
+                accounts,
+                paymentPlans ?? [],
+                statements ?? []);
 
             var totals = SumAccounts(accounts);
             var budgets = BuildBudgets(today, budgetRules, activePeriods, categories);
@@ -95,6 +106,7 @@ namespace THMS.Logic.Finance.Aggregation
                 MonthlyTrend = trend,
                 Activity = rows,
                 Balance = balance,
+                Plan = plan,
                 RecentPosted = recent,
                 UpcomingForecast = upcoming,
                 UncategorizedCount = uncategorized

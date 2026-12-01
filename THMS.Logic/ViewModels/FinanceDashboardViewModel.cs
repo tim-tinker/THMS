@@ -11,19 +11,27 @@ namespace THMS.Logic.ViewModels.Finance
     {
         private readonly IAccountDataStore _accounts;
         private readonly ITransactionDataStore _transactions;
+        private readonly IAccountStatementDataStore? _statements;
         private readonly BudgetOrchestrator _budgets;
         private readonly TransactionOrchestrator _txOrchestrator;
         private readonly FinanceDashboardComposer _composer = new();
 
         public FinanceDashboardViewModel()
-            : this(new DataStoreFactory().GetAccountStore(), new DataStoreFactory().GetTransactionStore())
+            : this(
+                new DataStoreFactory().GetAccountStore(),
+                new DataStoreFactory().GetTransactionStore(),
+                new DataStoreFactory().GetAccountStatementStore())
         {
         }
 
-        public FinanceDashboardViewModel(IAccountDataStore accounts, ITransactionDataStore transactions)
+        public FinanceDashboardViewModel(
+            IAccountDataStore accounts,
+            ITransactionDataStore transactions,
+            IAccountStatementDataStore? statements = null)
         {
             _accounts = accounts;
             _transactions = transactions;
+            _statements = statements;
             _budgets = new BudgetOrchestrator(transactions, accounts);
             _txOrchestrator = new TransactionOrchestrator(transactions);
         }
@@ -78,6 +86,14 @@ namespace THMS.Logic.ViewModels.Finance
             var categories = ledger.Categories;
             var forecast = BuildForecast(asOf.Date, accounts);
 
+            var paymentPlans = _transactions.GetAllRecurringTransferRules().ToList();
+            var statements = new List<AccountStatement>();
+            if (_statements is not null)
+            {
+                foreach (var credit in accounts.OfType<CreditAccount>())
+                    statements.AddRange(_statements.GetForAccount(credit.Id));
+            }
+
             return _composer.Compose(
                 asOf.Date,
                 accounts,
@@ -88,7 +104,9 @@ namespace THMS.Logic.ViewModels.Finance
                 recurring,
                 forecast,
                 categories,
-                activity);
+                activity,
+                paymentPlans,
+                statements);
         }
 
         private List<Account> HouseholdAccounts() =>

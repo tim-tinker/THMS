@@ -24,6 +24,7 @@ namespace THMS.Logic.ViewModels.Finance
         public List<FinanceDashboardMonthlyPoint> MonthlyTrend { get; init; } = [];
         public List<FinanceDashboardActivityRow> Activity { get; init; } = [];
         public BudgetBalanceResult Balance { get; init; } = new();
+        public SpendingPlanResult Plan { get; init; } = new();
         public List<UnifiedTransactionView> RecentPosted { get; init; } = [];
         public List<UnifiedTransactionView> UpcomingForecast { get; init; } = [];
         public int UncategorizedCount { get; init; }

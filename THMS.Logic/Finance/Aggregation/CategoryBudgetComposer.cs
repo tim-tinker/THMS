@@ -28,6 +28,8 @@ namespace THMS.Logic.Finance.Aggregation
                     BudgetRuleId = rule?.Id,
                     Name = ExpenseCategoryTree.IndentedName(catalog, category),
                     Active = category.IsActive ? "Active" : "Inactive",
+                    BudgetAmount = BudgetAmountOf(rule, period),
+                    Frequency = rule is null ? "" : rule.BudgetFrequency.ToString(),
                     Remaining = period?.Remaining,
                     PeriodStart = period?.PeriodStart.Date,
                     PeriodEnd = period?.PeriodEnd.Date,
@@ -140,6 +142,13 @@ namespace THMS.Logic.Finance.Aggregation
                 return named[0];
 
             return included[0];
+        }
+
+        private static decimal? BudgetAmountOf(ExpenseBudgetRule? rule, ExpenseBudgetHistory? period)
+        {
+            if (rule is null)
+                return null;
+            return period?.BudgetAmount ?? rule.DefaultBudgetAmount;
         }
 
         private static string StatusOf(

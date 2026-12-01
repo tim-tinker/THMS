@@ -1,5 +1,6 @@
 using System.Windows.Forms.DataVisualization.Charting;
 using THMS.Domain.Finance.Transactions;
+using THMS.Logic.Finance.Budget;
 using THMS.Logic.Orchestrators;
 using THMS.Logic.ViewModels.Finance;
 using THMS.UI.WinForms.Charts;
@@ -25,10 +26,13 @@ namespace THMS.UI.WinForms
         private readonly AccountBreakdown _investmentAccounts = new();
 
         private DataGridView _budgetGrid = null!;
-        private DataGridView _paymentGrid = null!;
+        private DataGridView _planGrid = null!;
+        private DataGridView _itemGrid = null!;
         private DataGridView _recentGrid = null!;
         private DataGridView _forecastGrid = null!;
-        private ListBox _alerts = null!;
+        private Label _left = null!;
+        private Label _itemHeader = null!;
+        private Label _loadError = null!;
         private Panel _trendHost = null!;
         private Panel _pieHost = null!;
         private readonly Label _balance = new()
@@ -40,7 +44,8 @@ namespace THMS.UI.WinForms
         };
         private FinanceDashboardSnapshot _snapshot = new();
         private BindingSource _budgetsSource = new();
-        private BindingSource _paymentsSource = new();
+        private BindingSource _planSource = new();
+        private BindingSource _itemSource = new();
         private BindingSource _recentSource = new();
         private BindingSource _forecastSource = new();
         private ToolStripDropDown? _openDrop;
@@ -151,17 +156,24 @@ namespace THMS.UI.WinForms
             _valueInvest.Text = "…";
             _valueLiquid.Text = "…";
             _valueNet.Text = "…";
-            if (_alerts is not null)
-                _alerts.DataSource = new List<string> { "Loading…" };
+            if (_left is not null)
+            {
+                _left.Text = "Left …";
+                _left.ForeColor = SystemColors.ControlText;
+            }
+
+            if (_loadError is not null)
+                _loadError.Visible = false;
         }
 
         private void ShowLoadFailure(int generation, Exception ex)
         {
-            if (!StillCurrent(generation) || _alerts is null)
+            if (!StillCurrent(generation) || _loadError is null)
                 return;
-            _alerts.DataSource = ExceptionDialog.Format(ex, "Could not load the dashboard.")
-                .Split('\n')
-                .ToList();
+            _loadError.Text = ExceptionDialog.Format(ex, "Could not load the dashboard.");
+            _loadError.Visible = true;
+            _planSource.DataSource = new List<SpendingPlanCategory>();
+            ShowPlanItems(null);
         }
 
         private void BindAccountCards(FinanceDashboardSnapshot snapshot)
@@ -192,11 +204,10 @@ namespace THMS.UI.WinForms
             _investmentAccounts.Accounts = snapshot.InvestmentAccounts;
 
             _budgetsSource.DataSource = snapshot.Budgets.ToList();
-            _paymentsSource.DataSource = snapshot.UpcomingPayments.ToList();
             _recentSource.DataSource = snapshot.RecentPosted.ToList();
             _forecastSource.DataSource = snapshot.UpcomingForecast.ToList();
-            _alerts.DataSource = null;
-            _alerts.DataSource = snapshot.Alerts.Count == 0 ? new List<string> { "No alerts." } : snapshot.Alerts.ToList();
+            _loadError.Visible = false;
+            BindPlan(snapshot.Plan);
 
             _snapshot = snapshot;
             _balance.Text = snapshot.Balance.Summary;
@@ -295,26 +306,99 @@ namespace THMS.UI.WinForms
                 Dock = DockStyle.Fill,
                 Orientation = Orientation.Horizontal
             };
-            _alerts = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false };
-            split.Panel1.Controls.Add(_alerts);
-            split.Panel1.Controls.Add(CreateSectionHeader("Alerts"));
 
-            _paymentGrid = CreateGrid();
-            _paymentGrid.DataSource = _paymentsSource;
-            _paymentGrid.Columns.AddRange(
-                DateColumn("Date", "Date"),
-                TextColumn("AccountName", "Account", DataGridViewAutoSizeColumnMode.AllCells, 110),
-                TextColumn("Description", "Description", DataGridViewAutoSizeColumnMode.Fill, 140),
-                CurrencyColumn("Amount", "Amount"));
-            split.Panel2.Controls.Add(_paymentGrid);
-            split.Panel2.Controls.Add(CreateSectionHeader("Upcoming payments"));
+            _planGrid = CreateGrid();
+            _planGrid.DataSource = _planSource;
+            _planGrid.Columns.AddRange(
+                TextColumn(nameof(SpendingPlanCategory.Name), "Category", DataGridViewAutoSizeColumnMode.Fill, 140),
+                CurrencyColumn(nameof(SpendingPlanCategory.Amount), "Monthly"));
+            _planGrid.CellFormatting += OnPlanAmountFormatting;
+            _planGrid.SelectionChanged += OnPlanSelectionChanged;
+            LockSort(_planGrid);
+
+            _left = CreateSectionHeader("Left …");
+            _left.Dock = DockStyle.Bottom;
+            split.Panel1.Controls.Add(_planGrid);
+            split.Panel1.Controls.Add(_left);
+            split.Panel1.Controls.Add(CreateSectionHeader("Plan"));
+
+            _itemGrid = CreateGrid();
+            _itemGrid.DataSource = _itemSource;
+            _itemGrid.Columns.AddRange(
+                TextColumn(nameof(SpendingPlanItem.Name), "Item", DataGridViewAutoSizeColumnMode.AllCells, 140),
+                CurrencyColumn(nameof(SpendingPlanItem.Amount), "Monthly"),
+                TextColumn(nameof(SpendingPlanItem.Basis), "Basis", DataGridViewAutoSizeColumnMode.Fill, 180));
+            _itemGrid.CellFormatting += OnPlanAmountFormatting;
+            LockSort(_itemGrid);
+            _itemHeader = CreateSectionHeader("Items");
+            split.Panel2.Controls.Add(_itemGrid);
+            split.Panel2.Controls.Add(_itemHeader);
+
+            _loadError = new Label
+            {
+                Dock = DockStyle.Top,
+                Visible = false,
+                AutoSize = false,
+                Height = 72,
+                ForeColor = Color.Firebrick,
+                Padding = new Padding(0, 4, 0, 4)
+            };
+
             SplitContainerUtil.MakeSplitterVisible(split);
             Shown += (_, _) =>
             {
                 if (split.Height > 40)
                     split.SplitterDistance = Math.Max(80, split.Height / 2);
             };
-            return split;
+
+            var host = new Panel { Dock = DockStyle.Fill };
+            host.Controls.Add(split);
+            host.Controls.Add(_loadError);
+            return host;
+        }
+
+        private void BindPlan(SpendingPlanResult plan)
+        {
+            _planGrid.SelectionChanged -= OnPlanSelectionChanged;
+            _planSource.DataSource = plan.Categories.ToList();
+            _left.Text = $"Left  {plan.Left:C2}";
+            _left.ForeColor = plan.Left < 0 ? Color.Firebrick : SystemColors.ControlText;
+            if (_planGrid.Rows.Count > 0)
+            {
+                _planGrid.Rows[0].Selected = true;
+                if (_planGrid.IsHandleCreated)
+                    _planGrid.CurrentCell = _planGrid.Rows[0].Cells[0];
+            }
+            _planGrid.SelectionChanged += OnPlanSelectionChanged;
+            ShowPlanItems(plan.Categories.FirstOrDefault());
+        }
+
+        private void OnPlanSelectionChanged(object? sender, EventArgs e)
+        {
+            if (_planGrid.CurrentRow?.DataBoundItem is SpendingPlanCategory category)
+                ShowPlanItems(category);
+        }
+
+        private void ShowPlanItems(SpendingPlanCategory? category)
+        {
+            _itemHeader.Text = category?.Name ?? "Items";
+            _itemSource.DataSource = category?.Items.ToList() ?? [];
+        }
+
+        private void OnPlanAmountFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (sender is not DataGridView grid || e.RowIndex < 0)
+                return;
+            if (grid.Columns[e.ColumnIndex].DataPropertyName != nameof(SpendingPlanItem.Amount))
+                return;
+            if (e.Value is decimal amount && amount < 0)
+                DataGridViewUtil.SetContentForeColor(e.CellStyle, Color.Firebrick);
+        }
+
+        private static void LockSort(DataGridView grid)
+        {
+            foreach (DataGridViewColumn column in grid.Columns)
+                column.SortMode = DataGridViewColumnSortMode.NotSortable;
         }
 
         private Control BuildCharts()

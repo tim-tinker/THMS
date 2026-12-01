@@ -431,6 +431,11 @@ namespace THMS.UI.WinForms.Controls
             pay.Click += (_, _) => OnPay(row);
             _menu.Items.Add(pay);
 
+            var post = new ToolStripMenuItem("Post");
+            post.Enabled = CanPost(row);
+            post.Click += (_, _) => OnPost(row);
+            _menu.Items.Add(post);
+
             var unschedule = new ToolStripMenuItem("Unschedule");
             unschedule.Enabled = scheduled && row.IntentId is Guid;
             unschedule.Click += (_, _) => OnUnschedule(row);
@@ -503,6 +508,27 @@ namespace THMS.UI.WinForms.Controls
                 FileName = uri.ToString(),
                 UseShellExecute = true
             });
+        }
+
+        private static bool CanPost(BillRow row) =>
+            row.DestinationAccountId != Guid.Empty
+            && row.Amount != 0
+            && (row.Kind != BillKinds.Transfer || row.FundingAccountId != Guid.Empty);
+
+        private void OnPost(BillRow row)
+        {
+            EndEdit();
+            try
+            {
+                _orchestrator.Post(row);
+                Reload();
+                DataChanged?.Invoke(this, EventArgs.Empty);
+                StatementChanged?.Invoke(this, EventArgs.Empty);
+            }
+            catch (Exception ex)
+            {
+                ExceptionDialog.Show(FindForm(), "Post", ex);
+            }
         }
 
         private void OnPay(BillRow row)

@@ -814,6 +814,16 @@ namespace THMS.Logic.Orchestrators.Finance
             new ReconciliationOrchestrator(_transactions, _statements, _accounts).AcceptMatch(importedId, expectedId);
         }
 
+        public void Post(BillRow row)
+        {
+            ArgumentNullException.ThrowIfNull(row);
+            if (row.DestinationAccountId == Guid.Empty)
+                throw new InvalidOperationException("That bill cannot be posted.");
+
+            var expectedId = row.IntentId ?? EnsureExpected(row, ExpectedStatus.Planned);
+            new ReconciliationOrchestrator(_transactions, _statements, _accounts).PostExpected(expectedId);
+        }
+
         private Guid EnsureExpected(BillRow row, ExpectedStatus status)
         {
             var origin = OriginOf(row.Source);

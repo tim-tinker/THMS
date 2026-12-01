@@ -803,6 +803,8 @@ namespace THMS.Tests.Logic
 
             var groceryRow = rows.Single(r => r.CategoryId == groceries.Id);
             Assert.That(groceryRow.HasBudget, Is.True);
+            Assert.That(groceryRow.BudgetAmount, Is.EqualTo(200m));
+            Assert.That(groceryRow.Frequency, Is.EqualTo(BudgetFrequency.Monthly.ToString()));
             Assert.That(groceryRow.Remaining, Is.EqualTo(150m));
             Assert.That(groceryRow.PeriodStart, Is.EqualTo(new DateTime(2026, 9, 1)));
             Assert.That(groceryRow.PeriodEnd, Is.EqualTo(new DateTime(2026, 9, 30)));
@@ -811,6 +813,8 @@ namespace THMS.Tests.Logic
 
             var dining = rows.Single(r => r.CategoryId == restaurants.Id);
             Assert.That(dining.HasBudget, Is.False);
+            Assert.That(dining.BudgetAmount, Is.Null);
+            Assert.That(dining.Frequency, Is.Empty);
             Assert.That(dining.Remaining, Is.Null);
             Assert.That(dining.PeriodStart, Is.Null);
             Assert.That(dining.PeriodEnd, Is.Null);

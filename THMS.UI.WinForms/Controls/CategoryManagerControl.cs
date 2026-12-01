@@ -161,6 +161,8 @@ namespace THMS.UI.WinForms.Controls
                 TextColumn(nameof(CategoryBudgetRow.Name), "Category", DataGridViewAutoSizeColumnMode.Fill, 180),
                 TextColumn(nameof(CategoryBudgetRow.Role), "Role", DataGridViewAutoSizeColumnMode.AllCells, 90),
                 TextColumn(nameof(CategoryBudgetRow.Active), "Active", DataGridViewAutoSizeColumnMode.AllCells, 70),
+                CurrencyColumn(nameof(CategoryBudgetRow.BudgetAmount), "Budget"),
+                TextColumn(nameof(CategoryBudgetRow.Frequency), "Frequency", DataGridViewAutoSizeColumnMode.AllCells, 90),
                 CurrencyColumn(nameof(CategoryBudgetRow.Remaining), "Remaining"),
                 DateColumn(nameof(CategoryBudgetRow.PeriodStart), "Start"),
                 DateColumn(nameof(CategoryBudgetRow.PeriodEnd), "End"),
@@ -307,6 +309,13 @@ namespace THMS.UI.WinForms.Controls
                 return;
 
             var menu = new ContextMenuStrip();
+            if (row.HasBudget && row.BudgetRuleId is Guid ruleId)
+            {
+                var editPeriod = new ToolStripMenuItem("Edit Budget Period");
+                editPeriod.Click += (_, _) => OpenPeriod(ruleId);
+                menu.Items.Add(editPeriod);
+            }
+
             var delete = new ToolStripMenuItem("Delete");
             delete.Click += (_, _) => DeleteSelectedCategory(row);
             menu.Items.Add(delete);
@@ -565,10 +574,7 @@ namespace THMS.UI.WinForms.Controls
             if (SelectedCategory() is not CategoryBudgetRow row)
                 return;
 
-            if (row.HasBudget)
-                OpenPeriod(row.BudgetRuleId!.Value);
-            else
-                OpenCategoryEditor(row.CategoryId);
+            OpenCategoryEditor(row.CategoryId);
         }
 
         private void OnPeriodDoubleClick(object? sender, DataGridViewCellEventArgs e)

@@ -1418,6 +1418,161 @@ namespace THMS.Tests.Logic
             Assert.That(afterPay.Rows[0].Balance, Is.EqualTo(-800m));
         }
 
+        [Test]
+        public void Post_MovesPendingLoanTransferOntoStatementTransactions()
+        {
+            var accounts = new InMemoryAccountDataStore();
+            var transactions = new InMemoryTransactionDataStore();
+            var statements = new InMemoryAccountStatementDataStore();
+            var checking = new BankAccount
+            {
+                Name = "WF Checking",
+                Institution = "X",
+                AccountNumber = "1",
+                WebsiteUrl = "",
+                PostedBalance = 5000m
+            };
+            var loan = new LoanAccount
+            {
+                Name = "GoodLeap",
+                Institution = "X",
+                AccountNumber = "2",
+                WebsiteUrl = "",
+                Principal = -10000m
+            };
+            accounts.UpsertAccount(checking);
+            accounts.UpsertAccount(loan);
+            var paidOn = new DateTime(2026, 11, 23);
+            statements.Save(new BankStatement
+            {
+                AccountId = checking.Id,
+                StatementDate = new DateTime(2026, 10, 31),
+                StatementBalance = 5000m,
+                BillCleared = true
+            });
+            statements.Save(new LoanStatement
+            {
+                AccountId = loan.Id,
+                StatementDate = new DateTime(2026, 10, 31),
+                DueDate = paidOn,
+                StatementBalance = -10000m,
+                AmountDue = 393.86m,
+                BillCleared = true
+            });
+            transactions.AddFutureTransferTransaction(new FutureTransferTransaction
+            {
+                FromAccountId = checking.Id,
+                ToAccountId = loan.Id,
+                Amount = 393.86m,
+                Date = paidOn,
+                Description = "Loan: GoodLeap payment",
+                Origin = ExpectedOrigin.Manual,
+                Status = ExpectedStatus.Planned,
+                Category = DefaultExpenseCategories.Payment,
+                CategoryId = DefaultExpenseCategories.PaymentId
+            });
+
+            var orchestrator = new BillsOrchestrator(accounts, transactions, statements);
+            var asOf = new DateTime(2026, 11, 30);
+            var bill = orchestrator.GetBills(loan.Id, asOf).Single(row => row.Notes == "Loan: GoodLeap payment");
+            Assert.That(bill.Status, Is.EqualTo(BillStatuses.Pending));
+            Assert.That(bill.Amount, Is.EqualTo(393.86m));
+
+            orchestrator.Post(bill);
+
+            Assert.That(
+                orchestrator.GetBills(loan.Id, asOf).Any(row => row.Notes == "Loan: GoodLeap payment"),
+                Is.False);
+            Assert.That(
+                orchestrator.GetBills(checking.Id, asOf).Any(row => row.Notes == "Loan: GoodLeap payment"),
+                Is.False);
+
+            var loanViews = StatementTransactions(transactions, loan.Id);
+            Assert.That(loanViews, Has.Count.EqualTo(1));
+            Assert.That(loanViews[0].Date, Is.EqualTo(paidOn));
+            Assert.That(loanViews[0].Description, Is.EqualTo("Loan: GoodLeap payment"));
+            Assert.That(loanViews[0].Amount, Is.EqualTo(393.86m));
+            Assert.That(loanViews[0].Category, Is.EqualTo(DefaultExpenseCategories.Payment));
+
+            var checkingViews = StatementTransactions(transactions, checking.Id);
+            Assert.That(checkingViews, Has.Count.EqualTo(1));
+            Assert.That(checkingViews[0].Amount, Is.EqualTo(-393.86m));
+            Assert.That(checkingViews[0].Description, Is.EqualTo("Loan: GoodLeap payment"));
+
+            var loanSide = transactions.GetPostedTransferTransactions(loan.Id).Single();
+            var checkingSide = transactions.GetPostedTransferTransactions(checking.Id).Single();
+            Assert.That(loanSide.RelatedPostedTransactionId, Is.EqualTo(checkingSide.Id));
+            Assert.That(checkingSide.RelatedPostedTransactionId, Is.EqualTo(loanSide.Id));
+            Assert.That(loanSide.ImportedStatus, Is.EqualTo(ImportedStatus.Matched));
+
+            var savedLoan = accounts.GetAllAccounts().OfType<LoanAccount>().Single();
+            var savedChecking = accounts.GetAllAccounts().OfType<BankAccount>().Single();
+            Assert.That(savedLoan.Principal, Is.EqualTo(-9606.14m));
+            Assert.That(savedChecking.PostedBalance, Is.EqualTo(4606.14m));
+        }
+
+        [Test]
+        public void Post_AdvancesTheNextRecurringTransfer()
+        {
+            var (accounts, transactions, statements, checking, card) = SeedCheckingAndCard();
+            var due = DateTime.Today.AddDays(-5);
+            transactions.AddRecurringTransferRule(new RecurringTransferRule
+            {
+                FromAccountId = checking.Id,
+                ToAccountId = card.Id,
+                Description = "Card payment",
+                Amount = 125m,
+                Frequency = RecurrenceFrequency.Monthly,
+                NextOccurrence = due,
+                IsActive = true
+            });
+            var orchestrator = new BillsOrchestrator(accounts, transactions, statements);
+            var bill = orchestrator.GetBills(card.Id, DateTime.Today).Single(row => row.Notes == "Card payment");
+
+            orchestrator.Post(bill);
+
+            Assert.That(
+                orchestrator.GetBills(card.Id, DateTime.Today).Any(row => row.DueDate.Date == due.Date),
+                Is.False);
+            var rule = transactions.GetAllRecurringTransferRules().Single();
+            Assert.That(rule.NextOccurrence.Date, Is.EqualTo(due.Date.AddMonths(1)));
+            Assert.That(
+                orchestrator.GetBills(card.Id, DateTime.Today).Single(row => row.Notes == "Card payment").DueDate.Date,
+                Is.EqualTo(due.Date.AddMonths(1)));
+            Assert.That(StatementTransactions(transactions, card.Id).Single().Amount, Is.EqualTo(125m));
+        }
+
+        [Test]
+        public void Post_WritesASingleBillToThatAccount()
+        {
+            var (accounts, transactions, statements, checking, _) = SeedCheckingAndCard();
+            var due = DateTime.Today.AddDays(-2);
+            var orchestrator = new BillsOrchestrator(accounts, transactions, statements);
+            orchestrator.AddEnteredBill(
+                checking.Id, "Comcast", -80m, DefaultExpenseCategories.UtilityId, due,
+                creditAccountId: null, creditCategoryId: null, frequency: null);
+            var bill = orchestrator.GetBills(checking.Id, DateTime.Today).Single(row => row.Notes == "Comcast");
+
+            orchestrator.Post(bill);
+
+            Assert.That(orchestrator.GetBills(checking.Id, DateTime.Today).Any(row => row.Notes == "Comcast"), Is.False);
+            var posted = StatementTransactions(transactions, checking.Id).Single();
+            Assert.That(posted.Date, Is.EqualTo(due.Date));
+            Assert.That(posted.Amount, Is.EqualTo(-80m));
+            Assert.That(posted.Description, Is.EqualTo("Comcast"));
+        }
+
+        private static List<UnifiedTransactionView> StatementTransactions(ITransactionDataStore transactions, Guid accountId)
+        {
+            var txs = new TransactionOrchestrator(transactions).GetTransactionsForAccount(accountId);
+            return UnifiedTransactionViewBuilder.Build(
+                txs.Posted,
+                txs.PostedTransfers,
+                userFutureSingles: [],
+                userFutureTransfers: [],
+                accountId);
+        }
+
         private static (InMemoryAccountDataStore accounts, InMemoryTransactionDataStore transactions, InMemoryAccountStatementDataStore statements, BankAccount checking, CreditAccount card) SeedCheckingAndCard()
         {
             var accounts = new InMemoryAccountDataStore();

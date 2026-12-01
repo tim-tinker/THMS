@@ -511,7 +511,7 @@ namespace THMS.UI.WinForms
             return ordered;
         }
 
-        private static Guid? ChooseStatementId(
+        internal static Guid? ChooseStatementId(
             IReadOnlyList<ListedStatement> ordered,
             IReadOnlyList<ListedStatement> visible,
             Guid? preferStatementId)
@@ -544,7 +544,7 @@ namespace THMS.UI.WinForms
                 }
             }
 
-            return visible.FirstOrDefault(statement => statement.Statement is not null)?.Id ?? visible[0].Id;
+            return visible[0].Id;
         }
 
         private bool StatementGridShows(IReadOnlyList<ListedStatement> visible)
@@ -783,7 +783,7 @@ namespace THMS.UI.WinForms
             string.IsNullOrWhiteSpace(_descriptionSearch)
             || (view.Description ?? "").Contains(_descriptionSearch, StringComparison.CurrentCultureIgnoreCase);
 
-        private sealed record ListedStatement(Guid Id, AccountStatement? Statement);
+        internal sealed record ListedStatement(Guid Id, AccountStatement? Statement);
 
         private readonly record struct EstimatePeriod(Guid Id, DateTime Start, DateTime End);
 

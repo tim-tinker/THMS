@@ -2,6 +2,7 @@ using THMS.Data.Stores;
 using THMS.Domain.Finance.Planning;
 using THMS.Domain.Finance.Transactions;
 using THMS.Logic.Finance.Forecast;
+using THMS.Logic.Finance.Model;
 using THMS.Logic.ViewModels;
 using THMS.Logic.ViewModels.Finance;
 
@@ -59,6 +60,26 @@ namespace THMS.Logic.Orchestrators.Finance
             }
 
             return recommendations.Count;
+        }
+
+        public IReadOnlyList<PostedTransaction> PostExpected(Guid expectedId)
+        {
+            var expected = ResolveExpected(expectedId)
+                ?? throw new InvalidOperationException("That bill cannot be posted.");
+            if (expected is FutureSingleTransaction realizedSingle && realizedSingle.IsRealized)
+                throw new InvalidOperationException("That bill is already posted.");
+            if (expected is FutureTransferTransaction realizedTransfer && realizedTransfer.IsRealized)
+                throw new InvalidOperationException("That bill is already posted.");
+
+            var posted = expected switch
+            {
+                FutureSingleTransaction single => new[] { PostSingle(single) },
+                FutureTransferTransaction transfer => PostTransfer(transfer),
+                _ => throw new InvalidOperationException("That bill cannot be posted.")
+            };
+            RefreshBudgets(posted);
+            RefreshPostedBalances(posted);
+            return posted;
         }
 
         public TransactionReconciliation AcceptMatch(
@@ -242,6 +263,143 @@ namespace THMS.Logic.Orchestrators.Finance
             if (_transactions.GetFutureTransferTransaction(expectedId) is FutureTransferTransaction transfer)
                 return FormatExpected(transfer.Date, transfer.Description, transfer.Amount, transfer.DisplayStatus());
             return "";
+        }
+
+        private PostedTransaction PostSingle(FutureSingleTransaction single)
+        {
+            if (single.AccountId == Guid.Empty)
+                throw new InvalidOperationException("That bill cannot be posted.");
+            if (single.Amount == 0)
+                throw new InvalidOperationException("Amount cannot be zero.");
+
+            var posted = new PostedTransaction
+            {
+                AccountId = single.AccountId,
+                Date = single.Date.Date,
+                Amount = single.Amount,
+                Description = single.Description,
+                Category = single.Category,
+                CategoryId = single.CategoryId,
+                ImportedStatus = ImportedStatus.Matched
+            };
+            if (single.HasSplits)
+            {
+                posted.Splits = CloneSplits(single.Splits);
+                AssignSplitParents(posted.Id, posted.Splits);
+            }
+
+            _transactions.AddPostedTransaction(posted);
+            single.IsRealized = true;
+            single.PostedTransactionId = posted.Id;
+            _transactions.UpdateFutureSingleTransaction(single);
+            FinishExpected(single, single.Amount);
+            return posted;
+        }
+
+        private PostedTransaction[] PostTransfer(FutureTransferTransaction transfer)
+        {
+            if (transfer.FromAccountId == Guid.Empty || transfer.ToAccountId == Guid.Empty)
+                throw new InvalidOperationException("Choose an account to pay from before posting this bill.");
+            if (transfer.FromAccountId == transfer.ToAccountId)
+                throw new InvalidOperationException("Choose a different account to pay from before posting this bill.");
+
+            var magnitude = Math.Abs(transfer.Amount);
+            if (magnitude == 0)
+                throw new InvalidOperationException("Amount cannot be zero.");
+
+            var outgoing = PostedTransferSide(
+                transfer,
+                transfer.FromAccountId,
+                -magnitude,
+                TransferDirection.Outgoing,
+                transfer.CategoryId,
+                transfer.Category);
+            var incoming = PostedTransferSide(
+                transfer,
+                transfer.ToAccountId,
+                magnitude,
+                TransferDirection.Incoming,
+                transfer.TargetCategoryId ?? transfer.CategoryId,
+                transfer.TargetCategory ?? transfer.Category);
+            outgoing.RelatedPostedTransactionId = incoming.Id;
+            incoming.RelatedPostedTransactionId = outgoing.Id;
+
+            _transactions.AddPostedTransferTransaction(outgoing);
+            _transactions.AddPostedTransferTransaction(incoming);
+            transfer.IsRealized = true;
+            transfer.PostedFromTransactionId = outgoing.Id;
+            transfer.PostedToTransactionId = incoming.Id;
+            _transactions.UpdateFutureTransferTransaction(transfer);
+            FinishExpected(transfer, magnitude);
+            return [outgoing, incoming];
+        }
+
+        private static PostedTransferTransaction PostedTransferSide(
+            FutureTransferTransaction transfer,
+            Guid accountId,
+            decimal amount,
+            TransferDirection direction,
+            Guid? categoryId,
+            string? category) =>
+            new()
+            {
+                AccountId = accountId,
+                Date = transfer.Date.Date,
+                Amount = amount,
+                Description = transfer.Description,
+                CategoryId = categoryId,
+                Category = category,
+                ImportedStatus = ImportedStatus.Matched,
+                Direction = direction,
+                FromAccountId = transfer.FromAccountId,
+                ToAccountId = transfer.ToAccountId
+            };
+
+        private void FinishExpected(BaseTransaction expected, decimal paidAmount)
+        {
+            var origin = ExpectedOrigin.Manual;
+            Guid? originId = null;
+            var postedDate = expected.Date;
+            if (expected is FutureSingleTransaction single)
+            {
+                origin = single.Origin;
+                originId = single.OriginId;
+                postedDate = single.Date;
+            }
+            else if (expected is FutureTransferTransaction transfer)
+            {
+                origin = transfer.Origin;
+                originId = transfer.OriginId;
+                postedDate = transfer.Date;
+            }
+
+            if (origin is ExpectedOrigin.RecurringSingle or ExpectedOrigin.RecurringTransfer && originId is Guid ruleId)
+                AdvanceRule(origin, ruleId, postedDate);
+
+            ClearStatementBillIfPaid(expected, paidAmount);
+        }
+
+        private void RefreshPostedBalances(IEnumerable<PostedTransaction> posted)
+        {
+            if (_accounts is null || _statements is null)
+                return;
+
+            foreach (var accountId in posted.Select(item => item.AccountId).Distinct())
+            {
+                var account = _accounts.GetAllAccounts().FirstOrDefault(item => item.Id == accountId);
+                if (account is null)
+                    continue;
+                if (!PostedBalanceCalculator.TryResolveAnchor(account, _statements.GetForAccount(account.Id), out var anchor))
+                    continue;
+
+                var activity = _transactions.SumPostedAmountsAfter(account.Id, anchor.AsOf)
+                    + _transactions.SumPostedTransferAmountsAfter(account.Id, anchor.AsOf);
+                PostedBalanceCalculator.ApplyLedgerBalance(
+                    account,
+                    PostedBalanceCalculator.ComputeFromAnchor(anchor, activity));
+                account.BalanceAsOf = DateTime.Today;
+                _accounts.UpsertAccount(account);
+            }
         }
 
         private TransactionReconciliation CompleteMatch(PostedTransaction imported, BaseTransaction expected)

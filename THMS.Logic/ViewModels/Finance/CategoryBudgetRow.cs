@@ -6,6 +6,8 @@ namespace THMS.Logic.ViewModels.Finance
         public Guid? BudgetRuleId { get; init; }
         public string Name { get; init; } = "";
         public string Active { get; init; } = "";
+        public decimal? BudgetAmount { get; init; }
+        public string Frequency { get; init; } = "";
         public decimal? Remaining { get; init; }
         public DateTime? PeriodStart { get; init; }
         public DateTime? PeriodEnd { get; init; }

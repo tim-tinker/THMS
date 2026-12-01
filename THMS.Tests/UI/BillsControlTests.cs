@@ -85,6 +85,75 @@ namespace THMS.Tests.UI
             }
         }
 
+        [Test]
+        [Apartment(ApartmentState.STA)]
+        public void PostMenu_MovesThePendingBillOffTheGrid()
+        {
+            var accounts = new InMemoryAccountDataStore();
+            var transactions = new InMemoryTransactionDataStore();
+            var statements = new InMemoryAccountStatementDataStore();
+            var checking = new BankAccount
+            {
+                Name = "WF Checking",
+                Institution = "X",
+                AccountNumber = "1",
+                WebsiteUrl = "",
+                PostedBalance = 0
+            };
+            var loan = new LoanAccount
+            {
+                Name = "GoodLeap",
+                Institution = "X",
+                AccountNumber = "2",
+                WebsiteUrl = ""
+            };
+            accounts.UpsertAccount(checking);
+            accounts.UpsertAccount(loan);
+            transactions.AddFutureTransferTransaction(new FutureTransferTransaction
+            {
+                FromAccountId = checking.Id,
+                ToAccountId = loan.Id,
+                Amount = 393.86m,
+                Date = DateTime.Today.AddDays(-7),
+                Description = "Loan: GoodLeap payment",
+                Origin = ExpectedOrigin.Manual
+            });
+
+            var orchestrator = new BillsOrchestrator(accounts, transactions, statements);
+            using var host = new Form { ClientSize = new Size(900, 500) };
+            var bills = new BillsControl(orchestrator) { Dock = DockStyle.Fill };
+            host.Controls.Add(bills);
+            bills.SelectAccount(loan.Id);
+            host.Show();
+            try
+            {
+                var grid = All(bills).OfType<DataGridView>().Single(item => item.Name == "gridBills");
+                Assert.That(grid.Rows.Count, Is.EqualTo(1));
+                grid.ClearSelection();
+                grid.Rows[0].Selected = true;
+
+                var menu = grid.ContextMenuStrip!;
+                menu.Show(grid, new Point(8, grid.ColumnHeadersHeight + 4));
+                try
+                {
+                    var post = menu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "Post");
+                    Assert.That(post.Enabled, Is.True);
+                    post.PerformClick();
+                }
+                finally
+                {
+                    menu.Close();
+                }
+
+                Assert.That(grid.Rows.Count, Is.EqualTo(0));
+                Assert.That(transactions.GetPostedTransferTransactions(loan.Id).Single().Amount, Is.EqualTo(393.86m));
+            }
+            finally
+            {
+                host.Close();
+            }
+        }
+
         private static IEnumerable<Control> All(Control root)
         {
             foreach (Control child in root.Controls)

@@ -456,9 +456,10 @@ namespace THMS.UI.WinForms.Controls
                     _accountMenu.Items.Add(BalanceTransferMenuItem(account));
                     _accountMenu.Items.Add(MenuItem("Payment plan", (_, _) => OpenPaymentPlan(account, latest)));
                     break;
-                case LoanAccount or MortgageAccount:
+                case LeaseAccount or LoanAccount or MortgageAccount:
                     _accountMenu.Items.Add(MenuItem("Add Transaction", (_, _) => AddBankTransaction(account)));
                     _accountMenu.Items.Add(PayMenuItem(account, latest));
+                    _accountMenu.Items.Add(MenuItem("Payment plan", (_, _) => OpenPaymentPlan(account, latest)));
                     break;
                 case InvestmentAccount:
                     _accountMenu.Items.Add(MenuItem("Add Transaction", (_, _) => AddBankTransaction(account)));
