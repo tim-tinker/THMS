@@ -49,13 +49,13 @@ namespace THMS.Tests.Logic
                 SpendingPlan.PlannedIncomeName,
                 SpendingPlan.SetAsideName,
                 "Federal Tax",
-                "Loan Payment",
+                SpendingPlan.LoanPaymentsName,
                 SpendingPlan.LivingExpensesName
             }));
             Assert.That(result.Categories[0].Amount, Is.EqualTo(100m + (260m * 26m / 12m)));
             Assert.That(result.Categories.Single(row => row.Name == SpendingPlan.SetAsideName).Amount, Is.EqualTo(-20m));
             Assert.That(result.Categories.Single(row => row.Name == "Federal Tax").Amount, Is.EqualTo(-40m));
-            var loanRow = result.Categories.Single(row => row.Name == "Loan Payment");
+            var loanRow = result.Categories.Single(row => row.Name == SpendingPlan.LoanPaymentsName);
             Assert.That(loanRow.Amount, Is.EqualTo(-50m));
             Assert.That(loanRow.Items.Select(item => item.Name), Is.EqualTo(new[] { "Loan Payment" }));
             Assert.That(result.Categories.Single(row => row.Name == SpendingPlan.LivingExpensesName).Amount, Is.EqualTo(-80m));
@@ -144,13 +144,61 @@ namespace THMS.Tests.Logic
                 ],
                 []);
 
-            var loan = result.Categories.Single(row => row.Name == "Loan Payment");
-            Assert.That(loan.Amount, Is.EqualTo(-4982.77m));
+            var loan = result.Categories.Single(row => row.Name == SpendingPlan.LoanPaymentsName);
+            Assert.That(loan.Amount, Is.EqualTo(-(3257.20m + 953.86m)));
+            Assert.That(loan.Amount, Is.EqualTo(loan.Items.Sum(item => item.Amount)));
             Assert.That(loan.Items.Select(item => item.Name), Is.EqualTo(new[] { "Mortgage: RoundPoint", "Loan: AMEX" }));
             Assert.That(loan.Items[0].Amount, Is.EqualTo(-3257.20m));
             Assert.That(loan.Items[1].Amount, Is.EqualTo(-953.86m));
             Assert.That(loan.Items[0].Basis, Is.EqualTo($"{3257.20m:C2} monthly"));
             Assert.That(loan.Items.Select(item => item.Name), Does.Not.Contain("AMEX"));
+            Assert.That(result.Left, Is.EqualTo(result.Categories.Sum(row => row.Amount)));
+        }
+
+        [Test]
+        public void Compute_RollsEveryDebtPlanUnderLoanPayments()
+        {
+            var loan = Category("Loan");
+            var loanPayment = Category("Loan Payment", parentId: loan.Id);
+            var solar = Category("Solar Payment", parentId: loanPayment.Id);
+            var battery = Category("Battery Payment", parentId: loanPayment.Id);
+            var car = Category("Car Payment", parentId: loanPayment.Id);
+            var solarBudget = Rule("Solar Payment", BudgetFrequency.Monthly, 215.28m, solar.Id);
+            var batteryBudget = Rule("Battery Payment", BudgetFrequency.Monthly, 393.86m, battery.Id);
+            var carBudget = Rule("Car Payment", BudgetFrequency.Monthly, 729.65m, car.Id);
+            var mortgage = new MortgageAccount { Name = "Mortgage: RoundPoint" };
+            var kinecta = new LoanAccount { Name = "Loan: Kinecta" };
+            var goodLeap = new LoanAccount { Name = "Loan: GoodLeap" };
+            var ford = new LeaseAccount { Name = "Ford Credit" };
+            var amex = new LoanAccount { Name = "Loan: AMEX" };
+
+            var result = SpendingPlan.Compute(
+                AsOf,
+                [solarBudget, batteryBudget, carBudget],
+                Periods(solarBudget, batteryBudget, carBudget),
+                [loan, loanPayment, solar, battery, car],
+                [mortgage, kinecta, goodLeap, ford, amex],
+                [
+                    Plan(mortgage.Id, 3257.20m, RecurrenceFrequency.Monthly),
+                    Plan(kinecta.Id, 215.28m, RecurrenceFrequency.Monthly),
+                    Plan(goodLeap.Id, 393.86m, RecurrenceFrequency.Monthly),
+                    Plan(ford.Id, 729.65m, RecurrenceFrequency.Monthly),
+                    Plan(amex.Id, 953.86m, RecurrenceFrequency.Monthly)
+                ],
+                []);
+
+            var loanRow = result.Categories.Single(row => row.Name == SpendingPlan.LoanPaymentsName);
+            Assert.That(result.Categories.Count(row => row.Name.Contains("Payment") || row.Name.Contains("Loan") || row.Name.Contains("Mortgage") || row.Name.Contains("Ford")), Is.EqualTo(1));
+            Assert.That(loanRow.Items.Select(item => item.Name), Is.EqualTo(new[]
+            {
+                "Mortgage: RoundPoint",
+                "Loan: AMEX",
+                "Ford Credit",
+                "Loan: GoodLeap",
+                "Loan: Kinecta"
+            }));
+            Assert.That(loanRow.Amount, Is.EqualTo(-(3257.20m + 953.86m + 729.65m + 393.86m + 215.28m)));
+            Assert.That(loanRow.Amount, Is.EqualTo(loanRow.Items.Sum(item => item.Amount)));
             Assert.That(result.Left, Is.EqualTo(result.Categories.Sum(row => row.Amount)));
         }
 

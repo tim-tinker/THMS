@@ -31,6 +31,7 @@ namespace THMS.Logic.Finance.Budget
         public const string LivingExpensesName = "Living expenses";
         public const string SetAsideName = "Set aside";
         public const string CreditCardsName = "Credit cards";
+        public const string LoanPaymentsName = "Loan Payments";
 
         // Taxes, benefits, and loan payments stay visible as their own lines.
         // Other expense budgets roll into living expenses.
@@ -58,6 +59,7 @@ namespace THMS.Logic.Finance.Budget
             var living = new List<SpendingPlanItem>();
             var aside = new List<SpendingPlanItem>();
             var separate = new List<SpendingPlanCategory>();
+            var loanBudgets = new List<SpendingPlanItem>();
 
             foreach (var rule in rules.Where(rule => rule.IsActive))
             {
@@ -89,7 +91,7 @@ namespace THMS.Logic.Finance.Budget
                         break;
                     default:
                         if (IsLoanBudget(rule, byId))
-                            separate.Add(LoanPayment(item, DebtPayments(day, accounts, paymentPlans)));
+                            loanBudgets.Add(item);
                         else if (StandsAlone(rule, byId))
                             separate.Add(Single(item));
                         else
@@ -97,6 +99,8 @@ namespace THMS.Logic.Finance.Budget
                         break;
                 }
             }
+
+            separate.AddRange(LoanRows(loanBudgets, DebtPayments(day, accounts, paymentPlans)));
 
             var rows = new List<SpendingPlanCategory>();
             Add(rows, Group(PlannedIncomeName, income));
@@ -239,20 +243,31 @@ namespace THMS.Logic.Finance.Budget
             return true;
         }
 
-        private static SpendingPlanCategory LoanPayment(SpendingPlanItem budget, List<SpendingPlanItem> payments)
+        private static List<SpendingPlanCategory> LoanRows(
+            List<SpendingPlanItem> budgets,
+            List<SpendingPlanItem> payments)
         {
+            if (budgets.Count == 0)
+                return [];
+
+            // Loan budgets mark the group. The line is Loan Payments, and each current
+            // loan, mortgage, and lease plan is a detail. The line equals those details.
             var items = payments.Count == 0
-                ? [budget]
-                : payments
-                    .OrderByDescending(item => Math.Abs(item.Amount))
-                    .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
-                    .ToList();
-            return new SpendingPlanCategory
-            {
-                Name = budget.Name,
-                Amount = budget.Amount,
-                Items = items
-            };
+                ? budgets
+                : payments;
+            var sorted = items
+                .OrderByDescending(item => Math.Abs(item.Amount))
+                .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+            return
+            [
+                new SpendingPlanCategory
+                {
+                    Name = LoanPaymentsName,
+                    Amount = sorted.Sum(item => item.Amount),
+                    Items = sorted
+                }
+            ];
         }
 
         private static List<SpendingPlanItem> DebtPayments(
