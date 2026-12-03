@@ -27,6 +27,9 @@ namespace THMS.Logic.Orchestrators
         public List<RecurringTransferRule> GetTransferRules(Guid accountId) =>
             _store.GetRecurringTransferRules(accountId).ToList();
 
+        public List<RecurringTransferRule> GetAllTransferRules() =>
+            _store.GetAllRecurringTransferRules().ToList();
+
         public RecurringSingleTransactionRule? GetSingleRule(Guid ruleId) =>
             _store.GetRecurringSingleRule(ruleId);
 

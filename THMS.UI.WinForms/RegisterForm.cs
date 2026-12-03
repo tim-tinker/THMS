@@ -65,6 +65,8 @@ namespace THMS.UI.WinForms
                     categoryManager.RefreshLayout();
                     categoryManager.ReloadIfClean();
                 }
+                else if (tabsTop.SelectedTab == tabRules)
+                    recurringRules.Reload();
                 else
                     LayoutAccountSplit();
             };
@@ -77,6 +79,14 @@ namespace THMS.UI.WinForms
             {
                 accountUpdater.RefreshAccounts();
                 ledger.SelectAccount(accountUpdater.SelectedAccount?.Id);
+                if (tabsTop.SelectedTab == tabRules)
+                    recurringRules.Reload();
+            };
+            recurringRules.DataChanged += (_, _) =>
+            {
+                billsControl.Reload();
+                ledger.RefreshCurrentAccount();
+                accountUpdater.RefreshAccounts();
             };
             billsControl.StatementChanged += (_, _) => LoadStatementsForSelectedAccount();
             ledger.DataChanged += (_, _) =>
@@ -134,6 +144,8 @@ namespace THMS.UI.WinForms
                 return;
 
             categoryManager.ReloadIfClean();
+            if (tabsTop.SelectedTab == tabRules)
+                recurringRules.Reload();
 
             if (FinanceDataRevision.Current == _loadedRevision)
             {

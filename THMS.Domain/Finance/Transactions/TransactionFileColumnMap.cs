@@ -14,6 +14,7 @@ namespace THMS.Domain.Finance.Transactions
 
     public sealed class TransactionFileSheet
     {
+        public bool HasHeadings { get; init; } = true;
         public IReadOnlyList<string> Headers { get; init; } = [];
         public IReadOnlyList<TransactionFileRawRow> Rows { get; init; } = [];
     }

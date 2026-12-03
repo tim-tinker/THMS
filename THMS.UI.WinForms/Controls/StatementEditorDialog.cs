@@ -223,6 +223,7 @@ namespace THMS.UI.WinForms.Controls
                     ApplyNewStatementDates();
                     LoadTypePanel(lockedType);
                     CopyPreviousPromotions();
+                    CopyPreviousCharges();
                     return;
                 }
 
@@ -243,6 +244,8 @@ namespace THMS.UI.WinForms.Controls
             _loading = false;
             LoadTypePanel(_existingStatement.Type);
             BindTypeSpecific(_existingStatement);
+            if (_existingStatement is UtilityStatement { Charges.Count: 0 })
+                CopyPreviousCharges();
         }
 
         private void OnAccountChanged(object? sender, EventArgs e)
@@ -267,6 +270,7 @@ namespace THMS.UI.WinForms.Controls
 
             LoadTypePanel(selected);
             CopyPreviousPromotions();
+            CopyPreviousCharges();
         }
 
         private void ApplyNewStatementDates()
@@ -325,6 +329,7 @@ namespace THMS.UI.WinForms.Controls
             {
                 LoadTypePanel(selected);
                 CopyPreviousPromotions();
+                CopyPreviousCharges();
             }
             else
             {
@@ -349,6 +354,7 @@ namespace THMS.UI.WinForms.Controls
             if (_loading)
                 return;
             CopyPreviousPromotions();
+            CopyPreviousCharges();
         }
 
         private void LoadTypePanel(StatementType type)
@@ -1160,6 +1166,27 @@ namespace THMS.UI.WinForms.Controls
             foreach (var promo in PreviousStatementPromotions.CopyForNewStatement(_statementStore, account.Id))
             {
                 _promotions.Add(ToEditRow(promo, dtStatementDate.Value.Date));
+            }
+        }
+
+        private void CopyPreviousCharges()
+        {
+            if (gridCharges is null || SelectedType() is not StatementType.Utility)
+                return;
+            if (_existingStatement is UtilityStatement existing && existing.Charges.Count > 0)
+                return;
+            if (_existingStatement is not null and not UtilityStatement)
+                return;
+            if (SelectedAccount() is not Account account)
+                return;
+
+            _charges.Clear();
+            foreach (var charge in PreviousStatementCharges.CopyForNewStatement(
+                         _statementStore,
+                         account.Id,
+                         _existingStatement?.Id))
+            {
+                _charges.Add(new ChargeEditRow { Description = charge.Description, Amount = charge.Amount });
             }
         }
 

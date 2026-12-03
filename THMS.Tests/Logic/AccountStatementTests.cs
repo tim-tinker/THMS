@@ -471,6 +471,83 @@ namespace THMS.Tests.Logic
         }
 
         [Test]
+        public void CopyChargesForNewStatement_UsesTheLatestUtilityBreakdown()
+        {
+            var store = new InMemoryAccountStatementDataStore();
+            var accountId = Guid.NewGuid();
+            store.Save(new UtilityStatement
+            {
+                AccountId = accountId,
+                StatementDate = new DateTime(2026, 9, 28),
+                DueDate = new DateTime(2026, 10, 17),
+                AmountDue = 324.50m,
+                Charges =
+                [
+                    new() { Description = "Old plan", Amount = 10m }
+                ]
+            });
+            store.Save(new UtilityStatement
+            {
+                AccountId = accountId,
+                StatementDate = new DateTime(2026, 10, 28),
+                DueDate = new DateTime(2026, 11, 17),
+                AmountDue = 324.85m,
+                Charges =
+                [
+                    new() { Description = "Account-wide, Tim & Julie", Amount = 28.67m },
+                    new() { Description = "Tim's phone", Amount = 83.40m }
+                ]
+            });
+            var emptyId = Guid.NewGuid();
+            store.Save(new UtilityStatement
+            {
+                Id = emptyId,
+                AccountId = accountId,
+                StatementDate = new DateTime(2026, 11, 28),
+                DueDate = new DateTime(2026, 12, 17),
+                AmountDue = 0
+            });
+            store.Save(new ServiceStatement
+            {
+                AccountId = accountId,
+                StatementDate = new DateTime(2026, 11, 28),
+                DueDate = new DateTime(2026, 12, 17),
+                AmountDue = 15m,
+                Charges = [new() { Description = "Streaming", Amount = 15m }]
+            });
+
+            var copied = PreviousStatementCharges.CopyForNewStatement(store, accountId);
+
+            Assert.That(copied.Select(charge => charge.Description), Is.EqualTo(new[]
+            {
+                "Account-wide, Tim & Julie",
+                "Tim's phone"
+            }));
+            Assert.That(copied.Select(charge => charge.Amount), Is.EqualTo(new[] { 28.67m, 83.40m }));
+            Assert.That(
+                PreviousStatementCharges.CopyForNewStatement(store, accountId, emptyId)
+                    .Select(charge => charge.Description),
+                Is.EqualTo(new[] { "Account-wide, Tim & Julie", "Tim's phone" }));
+        }
+
+        [Test]
+        public void CopyChargesForNewStatement_IsEmptyWithoutAUtilityStatement()
+        {
+            var store = new InMemoryAccountStatementDataStore();
+            var accountId = Guid.NewGuid();
+            store.Save(new BankStatement
+            {
+                AccountId = accountId,
+                StatementDate = DateTime.Today,
+                DueDate = DateTime.Today,
+                StatementBalance = 10
+            });
+
+            Assert.That(PreviousStatementCharges.CopyForNewStatement(store, accountId), Is.Empty);
+            Assert.That(PreviousStatementCharges.CopyForNewStatement(store, Guid.NewGuid()), Is.Empty);
+        }
+
+        [Test]
         public void CopyForNewStatement_IsEmptyWhenAccountHasNoCardStatement()
         {
             var store = new InMemoryAccountStatementDataStore();

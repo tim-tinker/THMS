@@ -45,20 +45,42 @@ namespace THMS.Ingestion.Importers.Finance
             if (raw.Count == 0)
                 return new TransactionFileSheet();
 
-            var rows = new List<TransactionFileRawRow>();
-            for (var i = 1; i < raw.Count; i++)
+            if (HasColumnHeadings(raw[0].Cells))
             {
-                rows.Add(new TransactionFileRawRow
+                var rows = new List<TransactionFileRawRow>();
+                for (var i = 1; i < raw.Count; i++)
                 {
-                    SourceRow = raw[i].RowNumber,
-                    Cells = raw[i].Cells
-                });
+                    rows.Add(new TransactionFileRawRow
+                    {
+                        SourceRow = raw[i].RowNumber,
+                        Cells = raw[i].Cells
+                    });
+                }
+
+                return new TransactionFileSheet
+                {
+                    Headers = DisplayHeaders(raw[0].Cells),
+                    Rows = rows
+                };
             }
+
+            var width = 0;
+            foreach (var row in raw)
+                width = Math.Max(width, row.Cells.Length);
+
+            var letters = new string[width];
+            for (var i = 0; i < width; i++)
+                letters[i] = ColumnLetter(i);
 
             return new TransactionFileSheet
             {
-                Headers = DisplayHeaders(raw[0].Cells),
-                Rows = rows
+                HasHeadings = false,
+                Headers = letters,
+                Rows = raw.Select(row => new TransactionFileRawRow
+                {
+                    SourceRow = row.RowNumber,
+                    Cells = row.Cells
+                }).ToList()
             };
         }
 
@@ -147,6 +169,35 @@ namespace THMS.Ingestion.Importers.Finance
             }
 
             return headers;
+        }
+
+        private static bool HasColumnHeadings(IReadOnlyList<string> cells)
+        {
+            var any = false;
+            foreach (var cell in cells)
+            {
+                if (string.IsNullOrWhiteSpace(cell))
+                    continue;
+                any = true;
+                if (TryParseDate(cell, out _) || TryParseAmount(cell, out _))
+                    return false;
+            }
+
+            return any;
+        }
+
+        internal static string ColumnLetter(int index)
+        {
+            var n = index + 1;
+            var letters = "";
+            while (n > 0)
+            {
+                n--;
+                letters = (char)('A' + (n % 26)) + letters;
+                n /= 26;
+            }
+
+            return letters;
         }
 
         private static bool TryDebitCredit(
@@ -257,7 +308,11 @@ namespace THMS.Ingestion.Importers.Finance
         private static IExcelDataReader CreateReader(Stream stream, string filePath)
         {
             if (Path.GetExtension(filePath).Equals(".csv", StringComparison.OrdinalIgnoreCase))
-                return ExcelReaderFactory.CreateCsvReader(stream);
+                return ExcelReaderFactory.CreateCsvReader(stream, new ExcelReaderConfiguration
+                {
+                    AutodetectSeparators = [',', ';', '\t', '|'],
+                    AnalyzeInitialCsvRows = 20
+                });
 
             return ExcelReaderFactory.CreateReader(stream);
         }

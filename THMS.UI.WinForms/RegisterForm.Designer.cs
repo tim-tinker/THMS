@@ -18,6 +18,7 @@ namespace THMS.UI.WinForms
         private Controls.ThmsTabControl tabsTop;
         private TabPage tabAccounts;
         private TabPage tabCategories;
+        private TabPage tabRules;
         private Controls.AccountUpdaterControl accountUpdater;
         private Panel pnlAccountTabs;
         private Label lblSelectedAccount;
@@ -34,6 +35,7 @@ namespace THMS.UI.WinForms
         private Label lblDescriptionSearch;
         private TextBox txtDescriptionSearch;
         private Controls.CategoryManagerControl categoryManager;
+        private Controls.RecurringRulesControl recurringRules;
         private Controls.HistoryPeriodBar historyBar;
 
         protected override void Dispose(bool disposing)
@@ -60,6 +62,7 @@ namespace THMS.UI.WinForms
             tabsTop = new Controls.ThmsTabControl();
             tabAccounts = new TabPage();
             tabCategories = new TabPage();
+            tabRules = new TabPage();
             accountUpdater = new Controls.AccountUpdaterControl();
             pnlAccountTabs = new Panel();
             lblSelectedAccount = new Label();
@@ -76,6 +79,7 @@ namespace THMS.UI.WinForms
             lblDescriptionSearch = new Label();
             txtDescriptionSearch = new TextBox();
             categoryManager = new Controls.CategoryManagerControl();
+            recurringRules = new Controls.RecurringRulesControl();
             historyBar = new Controls.HistoryPeriodBar();
             ((System.ComponentModel.ISupportInitialize)split).BeginInit();
             split.Panel1.SuspendLayout();
@@ -84,6 +88,7 @@ namespace THMS.UI.WinForms
             tabsTop.SuspendLayout();
             tabAccounts.SuspendLayout();
             tabCategories.SuspendLayout();
+            tabRules.SuspendLayout();
             pnlAccountTabs.SuspendLayout();
             tabs.SuspendLayout();
             tabBills.SuspendLayout();
@@ -153,6 +158,7 @@ namespace THMS.UI.WinForms
             tabsTop.Name = "tabsTop";
             tabsTop.TabPages.Add(tabAccounts);
             tabsTop.TabPages.Add(tabCategories);
+            tabsTop.TabPages.Add(tabRules);
             //
             // tabAccounts
             //
@@ -241,6 +247,19 @@ namespace THMS.UI.WinForms
             categoryManager.ShowCloseButton = false;
             categoryManager.ShowImportButton = false;
             //
+            // tabRules
+            //
+            tabRules.Controls.Add(recurringRules);
+            tabRules.Name = "tabRules";
+            tabRules.Padding = new Padding(4);
+            tabRules.Text = "Recurring Rules";
+            tabRules.UseVisualStyleBackColor = false;
+            //
+            // recurringRules
+            //
+            recurringRules.Dock = DockStyle.Fill;
+            recurringRules.Name = "recurringRules";
+            //
             // historyBar
             //
             historyBar.Dock = DockStyle.Top;
@@ -321,6 +340,7 @@ namespace THMS.UI.WinForms
             split.ResumeLayout(false);
             tabAccounts.ResumeLayout(false);
             tabCategories.ResumeLayout(false);
+            tabRules.ResumeLayout(false);
             tabsTop.ResumeLayout(false);
             tabBills.ResumeLayout(false);
             tabStatements.ResumeLayout(false);

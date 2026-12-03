@@ -1,3 +1,4 @@
+using System.Text;
 using Microsoft.Data.Sqlite;
 using THMS.Data.Stores;
 using THMS.Data.Stores.SQLite;
@@ -26,6 +27,59 @@ namespace THMS.Tests.Logic
                 Assert.That(sheet.Rows, Has.Count.EqualTo(3));
                 Assert.That(sheet.Rows[0].SourceRow, Is.EqualTo(3));
                 Assert.That(sheet.Rows[2].Cells[2], Is.EqualTo("30,000.00"));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Test]
+        public void Read_HeaderlessFile_UsesColumnLettersAndKeepsEveryRow()
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"thms-tx-{Guid.NewGuid():N}.csv");
+            File.WriteAllText(
+                path,
+                "\uFEFF11/20/2026\t$-255.55\tONLINE PAYMENT           DEERFIELD    IL\tpayment\r\n",
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            try
+            {
+                var sheet = new AccountTransactionFileReader().Read(path);
+                Assert.That(sheet.HasHeadings, Is.False);
+                Assert.That(sheet.Headers, Is.EqualTo(new[] { "A", "B", "C", "D" }));
+                Assert.That(sheet.Rows, Has.Count.EqualTo(1));
+                Assert.That(sheet.Rows[0].SourceRow, Is.EqualTo(1));
+                Assert.That(sheet.Rows[0].Cells, Is.EqualTo(new[]
+                {
+                    "11/20/2026",
+                    "$-255.55",
+                    "ONLINE PAYMENT           DEERFIELD    IL",
+                    "payment"
+                }));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Test]
+        public void Read_HeaderlessWideFile_NamesColumnsPastZ()
+        {
+            var cells = new string[27];
+            cells[0] = "11/20/2026";
+            cells[1] = "1.00";
+            for (var i = 2; i < cells.Length; i++)
+                cells[i] = "x";
+            var path = WriteTempCsv(string.Join(",", cells));
+            try
+            {
+                var sheet = new AccountTransactionFileReader().Read(path);
+                Assert.That(sheet.HasHeadings, Is.False);
+                Assert.That(sheet.Headers[0], Is.EqualTo("A"));
+                Assert.That(sheet.Headers[25], Is.EqualTo("Z"));
+                Assert.That(sheet.Headers[26], Is.EqualTo("AA"));
+                Assert.That(sheet.Rows, Has.Count.EqualTo(1));
             }
             finally
             {

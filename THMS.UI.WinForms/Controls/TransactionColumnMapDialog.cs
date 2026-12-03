@@ -34,7 +34,7 @@ namespace THMS.UI.WinForms.Controls
             MinimumSize = new Size(760, 560);
             Size = new Size(980, 700);
 
-            var mapping = BuildMapping(current);
+            var mapping = BuildMapping(current, sheet.HasHeadings);
             var buttons = BuildButtons();
             var file = BuildFileGrid(sheet);
 
@@ -47,7 +47,7 @@ namespace THMS.UI.WinForms.Controls
             UpdateAmountMode();
         }
 
-        private Control BuildMapping(TransactionFileColumnMap current)
+        private Control BuildMapping(TransactionFileColumnMap current, bool hasHeadings)
         {
             Fill(_date, current.DateColumn);
             Fill(_description, current.DescriptionColumn);
@@ -71,8 +71,9 @@ namespace THMS.UI.WinForms.Controls
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 210));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-            var intro = Wrap(
-                "Map the file's column headings to the transaction. The account is the one you selected. A positive amount increases this account's ledger balance.");
+            var intro = Wrap(hasHeadings
+                ? "Map the file's column headings to the transaction. The account is the one you selected. A positive amount increases this account's ledger balance."
+                : "This file has no column headings, so the columns are named A, B, C, and so on. Map those letters to the transaction. The account is the one you selected. A positive amount increases this account's ledger balance.");
             layout.Controls.Add(intro, 0, 0);
             layout.SetColumnSpan(intro, 2);
 
@@ -101,7 +102,7 @@ namespace THMS.UI.WinForms.Controls
 
             var hint = Wrap(
                 "Flip sign applies to the amount column. A positive amount increases this account's ledger balance. " +
-                "On a credit card, check Flip sign when the file lists charges as positive numbers. The card ledger then shows those charges as positive and payments as negative.");
+                "On a credit card, check Flip sign when the file lists charges as positive numbers. The card ledger then shows those charges as negative and payments as positive.");
             layout.Controls.Add(hint, 0, 6);
             layout.SetColumnSpan(hint, 2);
 
