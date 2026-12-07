@@ -47,6 +47,7 @@ namespace THMS.UI.WinForms.Controls
         private readonly NumericUpDown _maxCatchUp = ReadOnlyPercent("MaxCatchUpPercent");
         private readonly NumericUpDown _currentPreTax = ReadOnlyPercent("CurrentPreTaxPercent");
         private readonly NumericUpDown _currentRoth = ReadOnlyPercent("CurrentRothPercent");
+        private readonly NumericUpDown _currentFederalSaved = ReadOnlyMoney("CurrentFederalTaxSaved");
         private readonly NumericUpDown _selectedPreTax = FinePercent("SelectedPreTaxPercent");
         private readonly NumericUpDown _selectedRoth = FinePercent("SelectedRothPercent");
         private readonly NumericUpDown _selectedCatchUp = FinePercent("SelectedCatchUpPercent");
@@ -59,12 +60,14 @@ namespace THMS.UI.WinForms.Controls
         private readonly NumericUpDown _selectedMatch = ReadOnlyMoney("SelectedEmployerMatch");
         private readonly NumericUpDown _employeeIncrease = ReadOnlySignedMoney("EmployeeContributionIncrease");
         private readonly NumericUpDown _employerIncrease = ReadOnlySignedMoney("EmployerContributionIncrease");
+        private readonly Label _selectedCatchUpLabel;
         private readonly Label _notice = new()
         {
             Name = "SelectionNotice",
             AutoSize = true,
+            Visible = false,
             MaximumSize = new Size(520, 0),
-            Margin = new Padding(0, 4, 0, 8)
+            Margin = Padding.Empty
         };
         private readonly ThmsTabControl _tabs = new() { Name = "CalculatorTabs", Dock = DockStyle.Fill, MaxTabWidth = 180 };
         private decimal? _periodGross;
@@ -72,7 +75,9 @@ namespace THMS.UI.WinForms.Controls
         private bool _ready;
         private bool _suspend;
         private bool _compact;
-        private bool _fitted;
+        private bool _fitting;
+        private bool _shown;
+        private bool _sizedByUser;
 
         internal ToolTip Tips => _tips;
 
@@ -144,8 +149,6 @@ namespace THMS.UI.WinForms.Controls
             MaximizeBox = true;
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.Dpi;
-            MinimumSize = new Size(960, 860);
-            ClientSize = new Size(1120, 1020);
 
             _frequency.Items.AddRange(new object[]
             {
@@ -164,10 +167,7 @@ namespace THMS.UI.WinForms.Controls
             AddRow(selection, "Person", _person);
             AddRow(selection, "Employer", _employer);
             AddRow(selection, "Tax year", _taxYear);
-            Section(selection, "Maximums");
-            AddRow(selection, "Regular deferral, traditional plus Roth (%)", _maxRegular);
-            AddRow(selection, "Catch-up (%)", _maxCatchUp);
-            Section(selection, "Current paycheck");
+            Section(selection, "Last paycheck");
             AddRow(selection, "Pre-tax (%)", _currentPreTax);
             AddRow(selection, "Roth (%)", _currentRoth);
             AddRow(selection, "Roth catch-up", new Label
@@ -176,29 +176,37 @@ namespace THMS.UI.WinForms.Controls
                 Text = "Not on the payslip",
                 AutoSize = true,
                 Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, 2, 0, 2)
+                Margin = new Padding(0, 2, 0, 2),
+                UseMnemonic = false
             });
+            AddRow(selection, "Federal income tax saved", _currentFederalSaved);
+            AddRow(selection, "Employer match", _currentMatch);
+            _tips.SetToolTip(_currentFederalSaved, "Federal income tax saved by the pre-tax deferral on the last paycheck.");
+            _tips.SetToolTip(_currentMatch, "The saved match formula applied to the last paycheck. Catch-up is not listed separately on the payslip, so it is not in this match.");
+            Section(selection, "Maximums");
+            AddRow(selection, "Regular deferral, traditional plus Roth (%)", _maxRegular);
+            AddRow(selection, "Catch-up (%)", _maxCatchUp);
             Section(selection, "Selected percentages");
             AddRow(selection, "Pre-tax (%)", _selectedPreTax);
             AddRow(selection, "Roth (%)", _selectedRoth);
-            AddRow(selection, "Roth catch-up (%)", _selectedCatchUp);
+            _selectedCatchUpLabel = AddRow(selection, "Catch-up (%)", _selectedCatchUp);
+            _selectedCatchUpLabel.Name = "SelectedCatchUpLabel";
             AddSpan(selection, _notice);
-            Section(selection, "This paycheck");
+            Section(selection, "Next paycheck");
             AddRow(selection, "Pre-tax withheld", _preTaxWithheld);
             AddRow(selection, "Roth withheld", _rothWithheld);
             AddRow(selection, "Federal income tax saved", _federalSaved);
             AddRow(selection, "State income tax saved", _stateSaved);
             AddRow(selection, "Take-home pay is lower by", _takeHome);
-            _tips.SetToolTip(_takeHome, "Compared with the contribution on the latest payslip. A negative amount means take-home pay goes up.");
-            Section(selection, "Employer match this paycheck");
-            AddRow(selection, "Employer match, current", _currentMatch);
-            AddRow(selection, "Employer match, selected", _selectedMatch);
+            _tips.SetToolTip(_federalSaved, "Federal income tax saved by the pre-tax deferral at the selected percentages.");
+            _tips.SetToolTip(_takeHome, "Compared with the last paycheck. A negative amount means take-home pay goes up.");
+            Section(selection, "Employer match next paycheck");
+            AddRow(selection, "Employer match", _selectedMatch);
             AddRow(selection, "Employee contribution increase", _employeeIncrease);
             AddRow(selection, "Employer contribution increase", _employerIncrease);
-            _tips.SetToolTip(_currentMatch, "The saved match formula applied to this paycheck's current contribution. Catch-up is not listed separately on the payslip, so it is not in the current match.");
             _tips.SetToolTip(_selectedMatch, "The saved match formula applied to the selected percentages, including Roth catch-up.");
-            _tips.SetToolTip(_employeeIncrease, "Selected employee deferral minus the deferral on the latest payslip. A negative amount is a decrease.");
-            _tips.SetToolTip(_employerIncrease, "Selected employer match minus the match on the current contribution. A negative amount is a decrease. The match stops once the bands are full.");
+            _tips.SetToolTip(_employeeIncrease, "Selected employee deferral minus the deferral on the last paycheck. A negative amount is a decrease.");
+            _tips.SetToolTip(_employerIncrease, "Selected employer match minus the match on the last paycheck. A negative amount is a decrease. The match stops once the bands are full.");
             _compact = false;
 
             var pay = AddPage("Pay Details");
@@ -294,6 +302,7 @@ namespace THMS.UI.WinForms.Controls
         {
             base.OnShown(e);
             FitWindow();
+            _shown = true;
         }
 
         protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -302,18 +311,95 @@ namespace THMS.UI.WinForms.Controls
             FitWindow();
         }
 
+        protected override void OnResizeEnd(EventArgs e)
+        {
+            base.OnResizeEnd(e);
+            if (_shown && !_fitting)
+                _sizedByUser = true;
+        }
+
         private void FitWindow()
         {
-            var strip = _tabs.ItemSize.Width * Math.Max(_tabs.TabCount, 1) + 8;
-            var width = Math.Max(strip, _fitted ? ClientSize.Width : Math.Max(1120, ClientSize.Width));
-            var height = _fitted ? ClientSize.Height : Math.Max(1020, ClientSize.Height);
-            _fitted = true;
-            if (ClientSize.Width != width || ClientSize.Height != height)
-                ClientSize = new Size(width, height);
+            if (_fitting)
+                return;
 
-            var frameWidth = Math.Max(0, Width - ClientSize.Width);
-            var frameHeight = Math.Max(0, Height - ClientSize.Height);
-            MinimumSize = new Size(strip + frameWidth, 800 + frameHeight);
+            _fitting = true;
+            try
+            {
+                _tabs.RecalculateItemSize();
+                var captions = WidestCaption();
+                var note = TextRenderer.MeasureText("Not on the payslip", Font).Width + LogicalToDeviceUnits(8);
+                var pad = LogicalToDeviceUnits(40);
+                var strip = _tabs.ItemSize.Width * Math.Max(_tabs.TabCount, 1) + LogicalToDeviceUnits(8);
+                var fit = Math.Max(strip, captions + note + pad);
+                var valueWidth = Math.Max(note, fit - captions - pad);
+                ApplyColumns(valueWidth, Math.Max(note, fit - pad));
+
+                var width = _sizedByUser ? Math.Max(fit, ClientSize.Width) : fit;
+                var height = _sizedByUser ? ClientSize.Height : Math.Max(1020, ClientSize.Height);
+                // ClientSize cannot go below MinimumSize, so clear the floor before shrinking to the tabs.
+                MinimumSize = Size.Empty;
+                if (ClientSize.Width != width || ClientSize.Height != height)
+                    ClientSize = new Size(width, height);
+
+                var frameWidth = Math.Max(0, Width - ClientSize.Width);
+                var frameHeight = Math.Max(0, Height - ClientSize.Height);
+                MinimumSize = new Size(fit + frameWidth, 800 + frameHeight);
+            }
+            finally
+            {
+                _fitting = false;
+            }
+        }
+
+        private int WidestCaption()
+        {
+            var labels = 0;
+            foreach (var table in ValueTables())
+            {
+                foreach (Control control in table.Controls)
+                {
+                    if (table.GetColumn(control) != 0 || table.GetColumnSpan(control) != 1 || control is not Label label)
+                        continue;
+                    var width = TextRenderer.MeasureText(label.Text, label.Font).Width + label.Margin.Horizontal;
+                    if (width > labels)
+                        labels = width;
+                }
+            }
+
+            return labels;
+        }
+
+        private void ApplyColumns(int valueWidth, int spanWidth)
+        {
+            foreach (var table in ValueTables())
+            {
+                if (table.ColumnStyles.Count > 1)
+                    table.ColumnStyles[1].Width = valueWidth;
+                foreach (Control control in table.Controls)
+                {
+                    if (control is Label label && label.MaximumSize.Width > 0 && table.GetColumnSpan(label) > 1)
+                        label.MaximumSize = new Size(spanWidth, 0);
+                }
+            }
+        }
+
+        private IEnumerable<TableLayoutPanel> ValueTables()
+        {
+            foreach (TabPage page in _tabs.TabPages)
+            {
+                foreach (Control child in page.Controls)
+                {
+                    if (child is Panel panel)
+                    {
+                        foreach (Control nested in panel.Controls)
+                        {
+                            if (nested is TableLayoutPanel table)
+                                yield return table;
+                        }
+                    }
+                }
+            }
         }
 
         protected override void OnVisibleChanged(EventArgs e)
@@ -732,6 +818,7 @@ namespace THMS.UI.WinForms.Controls
                 SetValue(_maxCatchUp, quote.CatchUpMaxPercent);
                 SetValue(_preTaxWithheld, quote.PreTaxWithheld);
                 SetValue(_rothWithheld, quote.RothWithheld);
+                SetValue(_currentFederalSaved, quote.CurrentFederalTaxSaved);
                 SetValue(_federalSaved, quote.FederalTaxSaved);
                 SetValue(_stateSaved, quote.StateTaxSaved);
                 SetValue(_takeHome, quote.TakeHomeLowerThanCurrent);
@@ -745,14 +832,32 @@ namespace THMS.UI.WinForms.Controls
                 _suspend = false;
             }
 
-            _notice.Text = Notice(quote);
+            ShowNotice(Notice(quote));
+            _selectedCatchUpLabel.Text = quote.CatchUpMustBeRoth ? "Roth catch-up (%)" : "Catch-up (%)";
+            _tips.SetToolTip(
+                _selectedCatchUpLabel,
+                quote.CatchUpMustBeRoth
+                    ? "Catch-up has to be Roth because prior-year wages from this employer exceed the threshold. The regular deferral can still be pre-tax."
+                    : "");
+        }
+
+        private void ShowNotice(string text)
+        {
+            var show = text.Length > 0;
+            _notice.Text = text;
+            _notice.Visible = show;
+            _notice.Margin = show ? new Padding(0, 4, 0, 8) : Padding.Empty;
+            if (_notice.Parent is not TableLayoutPanel table)
+                return;
+
+            var row = table.GetRow(_notice);
+            if (row >= 0 && row < table.RowStyles.Count)
+                table.RowStyles[row] = show ? new RowStyle(SizeType.AutoSize) : new RowStyle(SizeType.Absolute, 0);
         }
 
         private static string Notice(Retirement401kSelectionQuote quote)
         {
             var lines = new List<string>();
-            if (quote.CatchUpMustBeRoth)
-                lines.Add("Catch-up has to be Roth because prior-year wages from this employer exceed the threshold. The regular deferral can still be pre-tax.");
             if (quote.RegularExceedsMaximum)
                 lines.Add($"Pre-tax plus Roth is above the {quote.RegularMaxPercent:0.00}% maximum for regular deferrals.");
             if (quote.CatchUpExceedsMaximum)
@@ -876,23 +981,34 @@ namespace THMS.UI.WinForms.Controls
             });
         }
 
-        private void AddRow(TableLayoutPanel table, string label, Control field)
+        private Label AddRow(TableLayoutPanel table, string label, Control field)
         {
             table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             var row = table.RowCount++;
-            table.Controls.Add(new Label
+            var caption = new Label
             {
                 Text = label,
                 AutoSize = true,
                 MaximumSize = new Size(460, 0),
                 Anchor = AnchorStyles.Left,
                 Margin = new Padding(0, _compact ? 2 : 8, 12, _compact ? 2 : 8)
-            }, 0, row);
-            field.Dock = DockStyle.Fill;
+            };
+            table.Controls.Add(caption, 0, row);
             field.Margin = new Padding(0, _compact ? 1 : 4, 0, _compact ? 1 : 4);
-            if (field.MinimumSize.Height < 28)
-                field.MinimumSize = new Size(field.MinimumSize.Width, 28);
+            if (field is Label)
+            {
+                field.AutoSize = true;
+                field.Dock = DockStyle.None;
+                field.Anchor = AnchorStyles.Left;
+            }
+            else
+            {
+                field.Dock = DockStyle.Fill;
+                if (field.MinimumSize.Height < 28)
+                    field.MinimumSize = new Size(field.MinimumSize.Width, 28);
+            }
             table.Controls.Add(field, 1, row);
+            return caption;
         }
 
         private static void AddSpan(TableLayoutPanel table, Control control)

@@ -61,6 +61,7 @@ namespace THMS.Logic.Finance.Planning
         public decimal PreTaxWithheld { get; init; }
         public decimal RothWithheld { get; init; }
         public decimal FederalTaxSaved { get; init; }
+        public decimal CurrentFederalTaxSaved { get; init; }
         public decimal StateTaxSaved { get; init; }
         public decimal TakeHomeLowerThanCurrent { get; init; }
         public decimal CurrentEmployerMatch { get; init; }
@@ -230,7 +231,7 @@ namespace THMS.Logic.Finance.Planning
 
         /// <summary>
         /// Prices a paycheck from percentages of that period's gross pay.
-        /// Percents are points: 10 is 10 percent. Take-home is the change from the current percents.
+        /// Percents are points: 10 is 10 percent. Take-home is the change from the last paycheck.
         /// </summary>
         public static Retirement401kSelectionQuote QuoteSelection(
             Retirement401kRequest request,
@@ -269,6 +270,7 @@ namespace THMS.Logic.Finance.Planning
                 PreTaxWithheld = preTax,
                 RothWithheld = roth,
                 FederalTaxSaved = federalSaved,
+                CurrentFederalTaxSaved = currentFederal,
                 StateTaxSaved = stateSaved,
                 TakeHomeLowerThanCurrent = Money(selectedReduction - currentReduction),
                 CurrentEmployerMatch = currentMatch,

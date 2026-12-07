@@ -236,6 +236,7 @@ namespace THMS.Tests.Logic
             Assert.That(atCurrent.RegularMaxPercent, Is.EqualTo(12.25m));
             Assert.That(atCurrent.CatchUpMaxPercent, Is.EqualTo(4.00m));
             Assert.That(atCurrent.TakeHomeLowerThanCurrent, Is.EqualTo(0m));
+            Assert.That(atCurrent.CurrentFederalTaxSaved, Is.EqualTo(145.88m));
             Assert.That(atCurrent.CatchUpMustBeRoth, Is.True);
 
             Assert.That(raised.PreTaxWithheld, Is.EqualTo(812.27m));

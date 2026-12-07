@@ -23,12 +23,21 @@ namespace THMS.Tests.UI
             Input(dialog, "StateRate").Value = 5m;
             Input(dialog, "SelectedPreTaxPercent").Value = Input(dialog, "MaxRegularPercent").Value;
 
+            Assert.That(Label(dialog, "SelectionNotice").Text, Is.Empty);
+            Assert.That(Label(dialog, "SelectionNotice").Visible, Is.False);
+            Assert.That(NoticeRow(dialog).SizeType, Is.EqualTo(SizeType.Absolute));
+            Assert.That(NoticeRow(dialog).Height, Is.EqualTo(0));
             Assert.That(Input(dialog, "MaxRegularPercent").Value, Is.EqualTo(24.50m));
             Assert.That(Input(dialog, "TakeHomeLowerBy").Value, Is.EqualTo(687.88m));
 
             limit.Value = 10_000m;
             Assert.That(Input(dialog, "MaxRegularPercent").Value, Is.EqualTo(10.00m));
             Assert.That(Label(dialog, "SelectionNotice").Text, Does.Contain("above the 10.00% maximum"));
+            Assert.That(Label(dialog, "SelectionNotice").Visible, Is.True);
+            Assert.That(Label(dialog, "SelectionNotice").Height, Is.GreaterThan(0));
+            Assert.That(NoticeRow(dialog).SizeType, Is.EqualTo(SizeType.AutoSize));
+            Assert.That(Label(dialog, "SelectedCatchUpLabel").Text, Is.EqualTo("Catch-up (%)"));
+            Assert.That(dialog.Tips.GetToolTip(Label(dialog, "SelectedCatchUpLabel")), Is.Empty);
             Assert.That(Input(dialog, "TakeHomeLowerBy").Value, Is.EqualTo(687.88m));
             Assert.That(pay.Value, Is.EqualTo(100_000m));
         }
@@ -49,8 +58,11 @@ namespace THMS.Tests.UI
             Assert.That(Input(dialog, "MaxCatchUpPercent").Value, Is.EqualTo(4.00m));
             Assert.That(Input(dialog, "PreTaxWithheld").Value, Is.EqualTo(942.31m));
             Assert.That(Input(dialog, "RothWithheld").Value, Is.EqualTo(307.69m));
-            Assert.That(Label(dialog, "SelectionNotice").Text, Does.Contain("has to be Roth"));
-            Assert.That(Label(dialog, "SelectionNotice").Text, Does.Contain("can still be pre-tax"));
+            Assert.That(Label(dialog, "SelectedCatchUpLabel").Text, Is.EqualTo("Roth catch-up (%)"));
+            var catchUpTip = dialog.Tips.GetToolTip(Label(dialog, "SelectedCatchUpLabel"));
+            Assert.That(catchUpTip, Does.Contain("has to be Roth"));
+            Assert.That(catchUpTip, Does.Contain("can still be pre-tax"));
+            Assert.That(Label(dialog, "SelectionNotice").Text, Does.Not.Contain("has to be Roth"));
         }
 
         [Test]
@@ -73,6 +85,10 @@ namespace THMS.Tests.UI
             Assert.That(Input(dialog, "SelectedPreTaxPercent").Value, Is.EqualTo(10.00m));
             Assert.That(Input(dialog, "TakeHomeLowerBy").Value, Is.EqualTo(0m));
             Assert.That(Label(dialog, "CurrentCatchUp").Text, Is.EqualTo("Not on the payslip"));
+            Assert.That(Input(dialog, "CurrentFederalTaxSaved").Value, Is.EqualTo(145.88m));
+            Assert.That(SectionRow(dialog, "Last paycheck"), Is.LessThan(SectionRow(dialog, "Maximums")));
+            Assert.That(SectionRow(dialog, "Next paycheck"), Is.GreaterThan(SectionRow(dialog, "Selected percentages")));
+            Assert.That(SectionRow(dialog, "Employer match next paycheck"), Is.GreaterThan(SectionRow(dialog, "Next paycheck")));
 
             Input(dialog, "SelectedPreTaxPercent").Value = 12.25m;
             Input(dialog, "SelectedCatchUpPercent").Value = 4m;
@@ -376,8 +392,40 @@ namespace THMS.Tests.UI
             Assert.That(OnPage(Input(dialog, "TaxYear"), tabs.TabPages["Selection"]!), Is.True);
             Assert.That(OnPage(Input(dialog, "TaxYear"), tabs.TabPages["LegalLimits"]!), Is.False);
             Assert.That(dialog.Controls.Find("CalculatorSplit", true), Is.Empty);
-            Assert.That(tabs.Width, Is.GreaterThanOrEqualTo(tabs.ItemSize.Width * tabs.TabCount));
+            var note = Label(dialog, "CurrentCatchUp");
+            var noteText = TextRenderer.MeasureText(note.Text, note.Font);
+            Assert.That(note.Width, Is.GreaterThanOrEqualTo(noteText.Width - 2));
+            Assert.That(note.Height, Is.LessThan(noteText.Height * 2));
+            var column = ((TableLayoutPanel)note.Parent!).ColumnStyles[1].Width;
+            Assert.That(column, Is.GreaterThanOrEqualTo(noteText.Width));
+            var strip = tabs.ItemSize.Width * tabs.TabCount;
+            Assert.That(dialog.ClientSize.Width, Is.InRange(strip - 2, strip + 24));
+            Assert.That(dialog.MinimumSize.Width, Is.LessThanOrEqualTo(dialog.Width + 2));
+            Assert.That(tabs.Width, Is.GreaterThanOrEqualTo(strip));
             Assert.That(dialog.ClientSize.Height, Is.GreaterThanOrEqualTo(960));
+        }
+
+        private static RowStyle NoticeRow(Form dialog)
+        {
+            var notice = Label(dialog, "SelectionNotice");
+            var table = (TableLayoutPanel)notice.Parent!;
+            return table.RowStyles[table.GetRow(notice)];
+        }
+
+        private static int SectionRow(Control root, string text)
+        {
+            var label = All(root).OfType<Label>().Single(item => item.Text == text);
+            return ((TableLayoutPanel)label.Parent!).GetRow(label);
+        }
+
+        private static IEnumerable<Control> All(Control root)
+        {
+            foreach (Control child in root.Controls)
+            {
+                yield return child;
+                foreach (var nested in All(child))
+                    yield return nested;
+            }
         }
 
         private static bool OnPage(Control control, TabPage page)
