@@ -30,8 +30,9 @@ namespace THMS.Tests.UI
             var planning = texts.IndexOf("Planning");
 
             Assert.That(texts.IndexOf("Data Management"), Is.LessThan(planning));
-            Assert.That(texts[planning - 1], Is.EqualTo("Income"));
-            Assert.That(texts[planning - 2], Is.EqualTo("Assets"));
+            Assert.That(texts[planning - 1], Is.EqualTo("Health Care"));
+            Assert.That(texts[planning - 2], Is.EqualTo("Income"));
+            Assert.That(texts[planning - 3], Is.EqualTo("Assets"));
             Assert.That(texts[planning + 1], Is.EqualTo("401(k)"));
             Assert.That(texts[planning + 2], Is.EqualTo("W-4"));
         }

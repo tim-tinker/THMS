@@ -19,6 +19,7 @@ namespace THMS.Data.Stores
         private static IRetirement401kBirthYearStore? _retirement401kBirthYearStore;
         private static IHouseholdPersonStore? _householdPersonStore;
         private static IWithholdingStore? _withholdingStore;
+        private static IHealthCareStore? _healthCareStore;
 
         public IAccountDataStore GetAccountStore()
         {
@@ -97,6 +98,11 @@ namespace THMS.Data.Stores
         public IWithholdingStore GetWithholdingStore()
         {
             return _withholdingStore ??= CreateWithholdingStore();
+        }
+
+        public IHealthCareStore GetHealthCareStore()
+        {
+            return _healthCareStore ??= CreateHealthCareStore();
         }
 
         private IAccountDataStore CreateAccountStore()
@@ -188,6 +194,13 @@ namespace THMS.Data.Stores
             return "Production" == AppConfig.Instance.Environment
                 ? new SQLiteWithholdingStore(AppConfig.Instance.SQLiteDataBase)
                 : new InMemoryWithholdingStore();
+        }
+
+        private IHealthCareStore CreateHealthCareStore()
+        {
+            return "Production" == AppConfig.Instance.Environment
+                ? new SQLiteHealthCareStore(AppConfig.Instance.SQLiteDataBase)
+                : new InMemoryHealthCareStore();
         }
 
         private IVehicleDataStore CreateVehicleStore()

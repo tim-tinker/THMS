@@ -83,6 +83,23 @@ namespace THMS.Logic.Orchestrators
                 _store.GetPostedTransferTransactions(start, end).ToList());
         }
 
+        public (List<PostedTransaction> Posted, List<PostedTransferTransaction> Transfers) GetPostedActivity(
+            DateTime start,
+            DateTime end,
+            Guid? accountId)
+        {
+            if (accountId is Guid id && id != Guid.Empty)
+            {
+                return (
+                    _store.GetPostedTransactions(id, start, end).ToList(),
+                    _store.GetPostedTransferTransactions(id, start, end).ToList());
+            }
+
+            return (
+                _store.GetPostedTransactions(start, end).ToList(),
+                _store.GetPostedTransferTransactions(start, end).ToList());
+        }
+
         public decimal SumPostedAmountsBefore(Guid accountId, DateTime before)
         {
             if (before <= DateTime.MinValue)

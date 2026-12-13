@@ -72,6 +72,7 @@ namespace THMS.UI
             AddEmbeddedForm("Energy", new DataCenterForm());
             AddEmbeddedForm("Assets", new AssetsForm());
             AddEmbeddedForm("Income", new IncomeForm());
+            AddEmbeddedForm("Health Care", new HealthCareForm());
 
             AddSectionLabel("Planning");
             AddPlanningCalculator("401(k)", ShowRetirement401k);

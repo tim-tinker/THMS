@@ -49,6 +49,18 @@
     <Compile Update="Controls\BudgetRuleEditor.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="Controls\CareActivityDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Controls\CareLinkActivityDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Controls\CareRequestDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Controls\CareUncoveredDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="Controls\CategoryEditor.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -209,6 +221,9 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="FinanceDashboardForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="HealthCareForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="IncomeForm.cs">
