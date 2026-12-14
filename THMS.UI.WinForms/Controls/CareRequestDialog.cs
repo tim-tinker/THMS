@@ -5,12 +5,14 @@ namespace THMS.UI.WinForms.Controls
     internal sealed class CareRequestDialog : Form
     {
         private readonly ComboBox _account = new() { Name = "Account", DropDownStyle = ComboBoxStyle.DropDownList };
+        private readonly DateTimePicker _requested = new() { Name = "RequestedOn", Format = DateTimePickerFormat.Short };
         private readonly NumericUpDown _amount;
         private readonly IReadOnlyList<Account> _accounts;
 
         public CareRequestDialog(IReadOnlyList<Account> accounts, decimal ready)
         {
             _accounts = accounts;
+            _requested.Value = DateTime.Today;
             _amount = CareUncoveredDialog.MoneyInput("Amount");
             _amount.Maximum = Math.Max(0.01m, ready);
             _amount.Value = Math.Min(_amount.Maximum, Math.Max(_amount.Minimum, ready));
@@ -22,7 +24,7 @@ namespace THMS.UI.WinForms.Controls
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Segoe UI", 9F);
-            ClientSize = new Size(440, 180);
+            ClientSize = new Size(480, 240);
 
             foreach (var account in accounts.OrderBy(account => account.Name, StringComparer.OrdinalIgnoreCase))
                 _account.Items.Add(account.Name ?? "");
@@ -35,10 +37,13 @@ namespace THMS.UI.WinForms.Controls
                 ColumnCount = 2,
                 Padding = new Padding(16)
             };
-            stack.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+            stack.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, LabelColumnWidth()));
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            Add(stack, "Account", _account);
+            Add(stack, "Target Account", _account);
+            Add(stack, "Requested", _requested);
             Add(stack, "Amount", _amount);
+            Load += (_, _) => stack.ColumnStyles[0].Width = LabelColumnWidth();
+            FontChanged += (_, _) => stack.ColumnStyles[0].Width = LabelColumnWidth();
 
             var cancel = new ThmsButton { Text = "Cancel", DialogResult = DialogResult.Cancel };
             var save = new ThmsButton { Text = "Request", Name = "Request" };
@@ -60,6 +65,7 @@ namespace THMS.UI.WinForms.Controls
         }
 
         public Guid AccountId { get; private set; }
+        public DateTime RequestedOn => _requested.Value.Date;
         public decimal Amount => _amount.Value;
 
         private void OnSave()
@@ -75,6 +81,16 @@ namespace THMS.UI.WinForms.Controls
             DialogResult = DialogResult.OK;
         }
 
+        private int LabelColumnWidth()
+        {
+            var text = TextRenderer.MeasureText(
+                "Target Account",
+                Font,
+                Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+            return text + 28;
+        }
+
         private static void Add(TableLayoutPanel stack, string label, Control editor)
         {
             var row = stack.RowCount;
@@ -87,7 +103,8 @@ namespace THMS.UI.WinForms.Controls
                 Text = label,
                 AutoSize = true,
                 Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, 8, 8, 4)
+                Margin = new Padding(0, 8, 12, 4),
+                UseMnemonic = false
             }, 0, row);
             stack.Controls.Add(editor, 1, row);
         }

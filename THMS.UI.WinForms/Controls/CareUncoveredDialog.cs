@@ -61,11 +61,11 @@ namespace THMS.UI.WinForms.Controls
             DialogResult = DialogResult.OK;
         }
 
-        internal static NumericUpDown MoneyInput(string name) => new()
+        internal static NumericUpDown MoneyInput(string name, bool signed = false) => new()
         {
             Name = name,
             DecimalPlaces = 2,
-            Minimum = 0.01m,
+            Minimum = signed ? -1_000_000m : 0.01m,
             Maximum = 1_000_000m,
             Increment = 1,
             ThousandsSeparator = true,

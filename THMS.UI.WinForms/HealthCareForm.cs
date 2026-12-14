@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using THMS.Domain.Finance.Transactions;
 using THMS.Domain.HealthCare;
+using THMS.Logic.HealthCare;
 using THMS.Logic.Orchestrators;
 using THMS.Logic.Orchestrators.Finance;
 using THMS.Logic.ViewModels.HealthCare;
@@ -14,24 +15,30 @@ namespace THMS.UI.WinForms
         private readonly TransactionOrchestrator _transactions;
         private readonly AccountOrchestrator _accounts;
         private readonly HouseholdPersonOrchestrator _people;
+        private readonly DataGridView _years = Grid("AnnualSummary");
         private readonly DataGridView _activities = Grid("Activities");
         private readonly DataGridView _claims = Grid("ActivityClaims");
         private readonly DataGridView _payments = Grid("ActivityPayments");
         private readonly DataGridView _uncovered = Grid("UncoveredExpenses");
         private readonly DataGridView _unattached = Grid("UnattachedClaims");
         private readonly DataGridView _queue = Grid("ReimbursementQueue");
+        private readonly DataGridView _queueRequests = Grid("ReimbursementRequests");
+        private readonly DataGridView _records = Grid("ReimbursementRecords");
+        private readonly DataGridView _recordActivities = Grid("ReimbursementActivities");
         private readonly CheckBox _noClaim = new() { Name = "NoClaimExpected", Text = "No claim expected", AutoSize = true, Margin = new Padding(12, 8, 8, 0) };
-        private const string UnattachedHintText = "Drop a claim-summary CSV here. Right-click a row to create an activity or link it to an existing one.";
+        private const string UnattachedHintText = "Drop a claim-summary CSV here. Map the columns; the same headings are remembered. Right-click a row to create an activity or link it to an existing one.";
         private readonly Label _unattachedHint = Hint(UnattachedHintText);
         private readonly ThmsButton _deleteActivity = new() { Text = "Delete", Name = "DeleteActivity" };
         private readonly ThmsButton _unlinkClaim = new() { Text = "Unlink", Name = "UnlinkClaim" };
         private readonly ThmsButton _linkPayment = new() { Text = "Find payment", Name = "FindPayment" };
+        private readonly ThmsButton _editPayment = new() { Text = "Edit", Name = "EditPayment" };
         private readonly ThmsButton _removePayment = new() { Text = "Remove", Name = "RemovePayment" };
         private readonly ThmsButton _addUncovered = new() { Text = "Add", Name = "AddUncovered" };
         private readonly ThmsButton _removeUncovered = new() { Text = "Remove", Name = "RemoveUncovered" };
         private readonly ThmsButton _request = new() { Text = "Request", Name = "RequestReimbursement" };
         private readonly ThmsButton _reconcile = new() { Text = "Reconcile", Name = "ReconcileReimbursement" };
         private readonly ThmsButton _removeRequest = new() { Text = "Remove", Name = "RemoveRequest" };
+        private readonly ThmsButton _applyToActivity = new() { Text = "Apply to activity", Name = "ApplyUnaccounted" };
         private HealthCareScreen _screen = HealthCareScreen.Empty;
         private Dictionary<Guid, CareTransactionChoice> _transactionIndex = [];
         private Dictionary<Guid, string>? _accountNames;
@@ -40,15 +47,21 @@ namespace THMS.UI.WinForms
         private bool _loading;
         private bool _splitsReady;
         private bool _layingOut;
+        private readonly SplitContainer _yearSplit = Splitter(Orientation.Horizontal, "YearSplit");
         private readonly SplitContainer _bandSplit = Splitter(Orientation.Horizontal, "BandSplit");
         private readonly SplitContainer _claimSplit = Splitter(Orientation.Vertical, "ClaimSplit");
         private readonly SplitContainer _paymentSplit = Splitter(Orientation.Vertical, "PaymentSplit");
+        private readonly SplitContainer _recordSplit = Splitter(Orientation.Horizontal, "RecordSplit");
+        private readonly SplitContainer _queueSplit = Splitter(Orientation.Horizontal, "QueueSplit");
+        private int? _keepYear;
         private Guid? _keepActivity;
         private Guid? _keepClaim;
         private Guid? _keepUnattached;
         private Guid? _keepPayment;
         private Guid? _keepUncovered;
         private Guid? _keepRequest;
+        private Guid? _keepDeposit;
+        private Guid? _keepQueueActivity;
 
         public HealthCareForm()
             : this(new HealthCareOrchestrator(), new TransactionOrchestrator(), new AccountOrchestrator(), new HouseholdPersonOrchestrator())
@@ -69,13 +82,26 @@ namespace THMS.UI.WinForms
             AutoScaleMode = AutoScaleMode.Dpi;
             BackColor = Color.White;
 
+            var activityCount = Column(nameof(CareYearRow.Activities), "Activities");
+            activityCount.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+            _years.Columns.AddRange(
+                Column(nameof(CareYearRow.Year), "Year"),
+                activityCount,
+                Money(nameof(CareYearRow.Billed), "Billed"),
+                Money(nameof(CareYearRow.PlanPaid), "Plan paid"),
+                Money(nameof(CareYearRow.PatientResponsibility), "Patient responsibility"),
+                Money(nameof(CareYearRow.Paid), "Paid"),
+                Money(nameof(CareYearRow.Uncovered), "Uncovered"));
+            _years.CurrentCellChanged += (_, _) => { if (!_suspend) ShowActivities(); };
+
             _activities.Columns.AddRange(
                 Date(nameof(CareActivityRow.Date), "Date"),
                 Column(nameof(CareActivityRow.Person), "Person"),
                 Column(nameof(CareActivityRow.Kind), "Type"),
                 Fill(nameof(CareActivityRow.Description), "Description"),
                 Column(nameof(CareActivityRow.Claims), "Claims"),
-                Money(nameof(CareActivityRow.Paid), "Paid"),
+                ActivityAmount(nameof(CareActivityRow.Cost), "Cost"),
+                ActivityAmount(nameof(CareActivityRow.Paid), "Paid"),
                 Money(nameof(CareActivityRow.Uncovered), "Uncovered"),
                 Fill(nameof(CareActivityRow.Status), "Status"));
             _activities.SelectionChanged += (_, _) => { if (!_suspend) ShowDetail(); };
@@ -92,6 +118,7 @@ namespace THMS.UI.WinForms
                 Fill(nameof(PaymentRow.Description), "Description"),
                 Money(nameof(PaymentRow.Amount), "Applied"));
             _payments.SelectionChanged += (_, _) => UpdateActions();
+            _payments.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) EditPayment(); };
 
             _uncovered.Columns.AddRange(
                 Fill(nameof(CareUncoveredExpense.Description), "Description"),
@@ -99,15 +126,50 @@ namespace THMS.UI.WinForms
             _uncovered.SelectionChanged += (_, _) => UpdateActions();
 
             _queue.Columns.AddRange(
-                Column(nameof(CareQueueRow.Status), "Status"),
-                Date(nameof(CareQueueRow.Date), "Date"),
-                Column(nameof(CareQueueRow.Person), "Person"),
-                Fill(nameof(CareQueueRow.Description), "Description"),
+                Date(nameof(CareQueueActivity.Date), "Date"),
+                Column(nameof(CareQueueActivity.Person), "Person"),
+                Fill(nameof(CareQueueActivity.Description), "Description"),
+                Money(nameof(CareQueueActivity.Amount), "Amount"),
+                Fill(nameof(CareQueueActivity.Status), "Status"));
+            _queue.SelectionChanged += (_, _) => { if (!_suspend) ShowQueueRequests(); };
+            _queue.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) RequestReimbursement(); };
+
+            _queueRequests.Columns.AddRange(
+                Date(nameof(CareQueueRow.RequestedOn), "Requested"),
+                Date(nameof(CareQueueRow.DepositOn), "Deposit"),
                 Money(nameof(CareQueueRow.Amount), "Amount"),
+                Column(nameof(CareQueueRow.Status), "Status"),
                 Column(nameof(CareQueueRow.Account), "Account"),
                 Fill(nameof(CareQueueRow.Notes), "Notes"));
-            _queue.SelectionChanged += (_, _) => UpdateActions();
-            _queue.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) OpenQueueRow(); };
+            _queueRequests.SelectionChanged += (_, _) => { if (!_suspend) UpdateActions(); };
+            _queueRequests.CellDoubleClick += (_, e) =>
+            {
+                if (e.RowIndex >= 0 && SelectedRequest()?.Kind == CareQueueKind.Requested)
+                    Reconcile();
+            };
+
+            _records.Columns.AddRange(
+                Date(nameof(CareReimbursementRecord.Date), "Date"),
+                Money(nameof(CareReimbursementRecord.Received), "Received"),
+                Money(nameof(CareReimbursementRecord.Assigned), "Assigned"),
+                Money(nameof(CareReimbursementRecord.Unaccounted), "Unaccounted"),
+                Fill(nameof(CareReimbursementRecord.Account), "Account"));
+            foreach (var name in new[]
+            {
+                nameof(CareReimbursementRecord.Received),
+                nameof(CareReimbursementRecord.Assigned),
+                nameof(CareReimbursementRecord.Unaccounted)
+            })
+                _records.Columns[name]!.FillWeight = 120;
+            _records.SelectionChanged += (_, _) => { if (!_suspend) ShowRecordActivities(); };
+            _records.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) ApplyToActivity(); };
+
+            _recordActivities.Columns.AddRange(
+                Date(nameof(CareReimbursementActivity.Date), "Date"),
+                Money(nameof(CareReimbursementActivity.Assigned), "Assigned"),
+                Money(nameof(CareReimbursementActivity.Total), "Total"),
+                Column(nameof(CareReimbursementActivity.Person), "Person"),
+                Fill(nameof(CareReimbursementActivity.Description), "Description"));
 
             var addActivity = new ThmsButton { Text = "Add activity", Name = "AddActivity" };
             addActivity.Click += (_, _) => AddActivity();
@@ -116,23 +178,36 @@ namespace THMS.UI.WinForms
             {
                 if (_suspend || SelectedActivity() is not CareActivityRow row)
                     return;
-                _keepActivity = row.Id;
+                Keep(row);
                 Run(() => _care.SetExpectsClaim(row.Id, !_noClaim.Checked));
             };
             _unlinkClaim.Click += (_, _) => { if (SelectedClaim() is CareClaim claim) Run(() => _care.UnlinkClaim(claim.Id)); };
             _linkPayment.Click += (_, _) => LinkPayment();
+            _editPayment.Click += (_, _) => EditPayment();
             _removePayment.Click += (_, _) => { if (SelectedPayment() is PaymentRow row) Run(() => _care.RemovePayment(row.Id)); };
             _addUncovered.Click += (_, _) => AddUncovered();
             _removeUncovered.Click += (_, _) => { if (SelectedUncovered() is CareUncoveredExpense expense) Run(() => _care.RemoveUncoveredExpense(expense.Id)); };
             _request.Click += (_, _) => RequestReimbursement();
             _reconcile.Click += (_, _) => Reconcile();
-            _removeRequest.Click += (_, _) => { if (SelectedQueue()?.RequestId is Guid id) Run(() => _care.RemoveRequest(id)); };
+            _removeRequest.Click += (_, _) =>
+            {
+                if (SelectedRequest()?.RequestId is not Guid id)
+                    return;
+                _keepQueueActivity = SelectedQueueActivity()?.ActivityId;
+                Run(() => _care.RemoveRequest(id));
+            };
+            _applyToActivity.Click += (_, _) => ApplyToActivity();
 
             var activityButtons = ButtonBar(addActivity, _deleteActivity);
             activityButtons.Controls.Add(_noClaim);
+            var years = Section(
+                "Annual summary",
+                "One row per year. The activities below are for the selected year.",
+                _years,
+                null);
             var activities = Section(
                 null,
-                "A visit or a purchase. Double-click to edit. Attach claims and payments below.",
+                "A visit or a purchase for the selected year. Double-click to edit. Attach claims and payments below.",
                 _activities,
                 activityButtons);
             var claims = Section(
@@ -142,9 +217,9 @@ namespace THMS.UI.WinForms
                 ButtonBar(_unlinkClaim));
             var payments = Section(
                 "Payments",
-                "Find a card charge in the register. Link it to the selected activity, or create the activity from it.",
+                "Find a card charge in the register. Link it to the selected activity, or create the activity from it. The amount to apply is limited to what is left of the charge. Double-click a payment to change the amount applied.",
                 _payments,
-                ButtonBar(_linkPayment, _removePayment));
+                ButtonBar(_linkPayment, _editPayment, _removePayment));
             var uncovered = Section(
                 "Uncovered expenses",
                 "A portion the claim never mentions, such as a special lens.",
@@ -153,13 +228,44 @@ namespace THMS.UI.WinForms
             var unattached = Section(null, _unattachedHint, _unattached, null);
             var queue = Section(
                 null,
-                "Request a ready amount from an account, then reconcile it with that account's withdrawal.",
+                "Each activity. Request the amount that is still ready.",
                 _queue,
-                ButtonBar(_request, _reconcile, _removeRequest));
+                ButtonBar(_request));
+            var queueRequests = Section(
+                null,
+                "Requests for the selected activity. Deposit is the date the money arrived.",
+                _queueRequests,
+                ButtonBar(_reconcile, _removeRequest));
+            Host(_queueSplit.Panel1, queue);
+            Host(_queueSplit.Panel2, queueRequests);
+            var records = Section(
+                null,
+                "Each deposit you reconciled. Unaccounted is money already received that still needs an activity.",
+                _records,
+                ButtonBar(_applyToActivity));
+            var recordActivities = Section(
+                null,
+                "Activities covered by the selected deposit.",
+                _recordActivities,
+                null);
+            Host(_recordSplit.Panel1, records);
+            Host(_recordSplit.Panel2, recordActivities);
+            var reimbursementTabs = new ThmsTabControl { Name = "ReimbursementTabs", Dock = DockStyle.Fill, MaxTabWidth = 160 };
+            reimbursementTabs.TabPages.Add(Page("Queue", _queueSplit));
+            reimbursementTabs.TabPages.Add(Page("Records", _recordSplit));
+            reimbursementTabs.SelectedIndexChanged += (_, _) =>
+            {
+                if (reimbursementTabs.SelectedTab?.Name == "Queue")
+                    ApplySplit(_queueSplit, 1, 1, 120);
+                if (reimbursementTabs.SelectedTab?.Name == "Records")
+                    ApplySplit(_recordSplit, 1, 1, 120);
+            };
 
             EnableDrop(unattached);
             EnableDrop(_unattached);
 
+            Host(_yearSplit.Panel1, years);
+            Host(_yearSplit.Panel2, _bandSplit);
             Host(_bandSplit.Panel1, activities);
             Host(_claimSplit.Panel1, claims);
             Host(_paymentSplit.Panel1, payments);
@@ -168,9 +274,9 @@ namespace THMS.UI.WinForms
             Host(_bandSplit.Panel2, _claimSplit);
 
             var tabs = new ThmsTabControl { Name = "HealthCareTabs", Dock = DockStyle.Fill, MaxTabWidth = 220 };
-            tabs.TabPages.Add(Page("Activities", _bandSplit));
+            tabs.TabPages.Add(Page("Activities", _yearSplit));
             tabs.TabPages.Add(Page("Unattached Claims", unattached));
-            tabs.TabPages.Add(Page("Reimbursements", queue));
+            tabs.TabPages.Add(Page("Reimbursements", reimbursementTabs));
             Controls.Add(tabs);
 
             VisibleChanged += (_, _) =>
@@ -185,7 +291,7 @@ namespace THMS.UI.WinForms
             using var dialog = new CareActivityDialog(null, _people.GetAll());
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
-            _keepActivity = dialog.Activity.Id;
+            Keep(dialog.Activity);
             Run(() => _care.SaveActivity(dialog.Activity));
         }
 
@@ -199,7 +305,7 @@ namespace THMS.UI.WinForms
             using var dialog = new CareActivityDialog(activity, _people.GetAll());
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
-            _keepActivity = activity.Id;
+            Keep(dialog.Activity);
             Run(() => _care.SaveActivity(dialog.Activity));
         }
 
@@ -263,7 +369,7 @@ namespace THMS.UI.WinForms
             using var dialog = new CareLinkActivityDialog(claim, _screen.Activities);
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK || dialog.ActivityId is not Guid activityId)
                 return;
-            _keepActivity = activityId;
+            Keep(activityId);
             _keepClaim = claim.Id;
             Run(() => _care.LinkClaim(claim.Id, activityId));
         }
@@ -283,7 +389,7 @@ namespace THMS.UI.WinForms
             using var dialog = new CareActivityDialog(draft, _people.GetAll(), creating: true);
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
-            _keepActivity = dialog.Activity.Id;
+            Keep(dialog.Activity);
             _keepClaim = claim.Id;
             Run(() =>
             {
@@ -307,7 +413,8 @@ namespace THMS.UI.WinForms
                 from,
                 through,
                 accounts,
-                canLink: activity is not null);
+                canLink: activity is not null,
+                AuditActivities);
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
             if (dialog.CreateActivity)
@@ -318,8 +425,35 @@ namespace THMS.UI.WinForms
 
             if (activity is null)
                 return;
-            _keepActivity = activity.Id;
-            Run(() => _care.LinkPayment(activity.Id, dialog.TransactionId, dialog.Amount));
+            Keep(activity);
+            Run(() => _care.LinkPayment(activity.Id, dialog.TransactionId, dialog.Amount, dialog.TransactionAmount));
+        }
+
+        private void EditPayment()
+        {
+            if (SelectedPayment() is not PaymentRow row)
+                return;
+            var payment = _screen.Payments.FirstOrDefault(item => item.Id == row.Id);
+            if (payment is null)
+                return;
+            var charge = ChargeAmount(payment.TransactionId);
+            var others = CarePaymentAllocation.Cents(_screen.Payments
+                .Where(item => item.TransactionId == payment.TransactionId && item.Id != payment.Id)
+                .Sum(item => item.Amount));
+            var described = DescribeTransaction(payment.TransactionId);
+            using var dialog = new CarePaymentAmountDialog(
+                described?.Date ?? row.Date,
+                described?.Account ?? row.Account,
+                described?.Description ?? row.Description,
+                charge,
+                row.Amount,
+                others);
+            if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
+                return;
+            if (SelectedActivity() is CareActivityRow selected)
+                Keep(selected);
+            _keepPayment = row.Id;
+            Run(() => _care.UpdatePaymentAmount(row.Id, dialog.Amount, charge));
         }
 
         private void CreateActivityFromPayment(CareTransactionDialog payment)
@@ -334,11 +468,11 @@ namespace THMS.UI.WinForms
             using var dialog = new CareActivityDialog(draft, _people.GetAll(), creating: true);
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
-            _keepActivity = dialog.Activity.Id;
+            Keep(dialog.Activity);
             Run(() =>
             {
                 _care.SaveActivity(dialog.Activity);
-                _care.LinkPayment(dialog.Activity.Id, payment.TransactionId, payment.Amount);
+                _care.LinkPayment(dialog.Activity.Id, payment.TransactionId, payment.Amount, payment.TransactionAmount);
             });
         }
 
@@ -359,13 +493,13 @@ namespace THMS.UI.WinForms
             using var dialog = new CareUncoveredDialog();
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
-            _keepActivity = activity.Id;
+            Keep(activity);
             Run(() => _care.AddUncoveredExpense(activity.Id, dialog.Description, dialog.Amount));
         }
 
         private void RequestReimbursement()
         {
-            if (SelectedQueue() is not CareQueueRow queue || queue.Kind != CareQueueKind.ReadyToReimburse)
+            if (SelectedQueueActivity() is not CareQueueActivity activity || activity.Ready <= 0)
                 return;
             var accounts = _accounts.GetAllAccounts().ToList();
             if (accounts.Count == 0)
@@ -374,40 +508,84 @@ namespace THMS.UI.WinForms
                 return;
             }
 
-            using var dialog = new CareRequestDialog(accounts, queue.Amount);
+            using var dialog = new CareRequestDialog(accounts, activity.Ready);
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
-            _keepActivity = queue.ActivityId;
-            Run(() => _care.RequestReimbursement(queue.ActivityId, dialog.AccountId, dialog.Amount));
+            RequestAmount(activity.ActivityId, activity.Date, dialog.AccountId, dialog.Amount, dialog.RequestedOn);
+        }
+
+        internal void RequestAmount(Guid activityId, DateTime occurredOn, Guid accountId, decimal amount, DateTime requestedOn)
+        {
+            Keep(activityId, occurredOn);
+            _keepQueueActivity = activityId;
+            Run(() => _keepRequest = _care.RequestReimbursement(activityId, accountId, amount, requestedOn));
         }
 
         private void Reconcile()
         {
-            if (SelectedQueue() is not { Kind: CareQueueKind.Requested, RequestId: Guid requestId, AccountId: Guid accountId } queue)
+            if (SelectedRequest() is not { Kind: CareQueueKind.Requested, RequestId: Guid requestId } request)
                 return;
-            RefreshTransactions();
-            var choices = _transactionIndex.Values.Where(choice => choice.AccountId == accountId).ToList();
-            using var dialog = new CareTransactionDialog(choices, captureAmount: false, "Reconcile withdrawal");
+            var (from, through) = ReimbursementWindow(request.RequestedOn ?? request.Date);
+            var accounts = _accounts.GetAllAccounts()
+                .GroupBy(account => account.Id)
+                .Select(group => group.First())
+                .ToList();
+            var names = accounts.ToDictionary(account => account.Id, account => account.Name ?? "");
+            _accountNames ??= names;
+            using var dialog = new CareTransactionDialog(
+                (rangeStart, rangeEnd, accountId) => LoadPaymentChoices(rangeStart, rangeEnd, accountId, names),
+                from,
+                through,
+                accounts,
+                canLink: true,
+                selectedAccountId: request.AccountId,
+                captureAmount: false,
+                title: "Reconcile Reimbursement");
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
-            _keepActivity = queue.ActivityId;
+            Keep(request.ActivityId, request.Date);
+            _keepQueueActivity = request.ActivityId;
             _keepRequest = requestId;
-            Run(() => _care.Reconcile(requestId, dialog.TransactionId));
+            _keepDeposit = dialog.TransactionId;
+            Run(() => _care.Reconcile(requestId, dialog.TransactionId, dialog.TransactionAmount));
         }
 
-        private void OpenQueueRow()
+        private void ApplyToActivity()
         {
-            if (SelectedQueue()?.Kind == CareQueueKind.ReadyToReimburse)
-                RequestReimbursement();
-            else if (SelectedQueue()?.Kind == CareQueueKind.Requested)
-                Reconcile();
+            if (SelectedRecord() is not CareReimbursementRecord record || record.Unaccounted <= 0)
+                return;
+            var ready = _screen.Queue.Where(row => row.Kind == CareQueueKind.ReadyToReimburse).ToList();
+            if (ready.Count == 0)
+            {
+                MessageBox.Show(FindForm(), "No activity has an amount ready to reimburse.", "Health Care", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using var dialog = new CareApplyDepositDialog(ready, record.Unaccounted);
+            if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
+                return;
+            _keepDeposit = record.TransactionId;
+            Run(() => _care.ApplyUnaccounted(record.TransactionId, dialog.ActivityId, dialog.Amount, record.Received));
         }
 
         private void ImportFile(string path)
         {
             try
             {
-                var result = _care.ImportClaims(path);
+                var sheet = _care.ReadClaimFile(path);
+                if (sheet.Rows.Count == 0)
+                {
+                    MessageBox.Show(FindForm(), "The file did not contain any claims.", "Health Care", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                var map = _care.GetClaimColumnMap(sheet.Headers) ?? _care.SuggestClaimColumnMap(sheet.Headers);
+                using var dialog = new CareClaimColumnMapDialog(sheet, map);
+                if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
+                    return;
+
+                _care.SaveClaimColumnMap(dialog.Map);
+                var result = _care.ImportClaims(sheet, dialog.Map);
                 Reload();
                 _unattachedHint.Text = $"Added {result.Added}, updated {result.Updated}. Right-click a row to create an activity or link it to an existing one.";
             }
@@ -443,15 +621,30 @@ namespace THMS.UI.WinForms
                 if (keepSelection)
                     Remember();
                 _screen = _care.Load();
-                foreach (var row in _screen.Queue)
+                if (_screen.Payments.Count > 0)
                 {
-                    if (row.AccountId is Guid accountId)
-                        row.Account = AccountName(accountId);
+                    RefreshTransactions();
+                    var signs = _transactionIndex.ToDictionary(pair => pair.Key, pair => pair.Value.Amount);
+                    if (_care.AlignPaymentSigns(signs))
+                        _screen = _care.Load();
                 }
 
-                Bind(_activities, _screen.Activities.ToList(), _keepActivity, item => item.Id, nameof(CareActivityRow.Date));
+                foreach (var row in _screen.Queue)
+                {
+                    var requested = row.AccountId is Guid accountId ? AccountName(accountId) : "";
+                    CareDeposit? received = row.TransactionId is Guid transactionId ? Deposit(transactionId) : null;
+                    row.Account = AccountToShow(requested, received?.Account);
+                    row.DepositOn = received?.Date;
+                }
+
+                Bind(_years, _screen.Years.ToList(), keep: null, item => Guid.Empty, nameof(CareYearRow.Year));
+                SelectKeptYear();
                 Bind(_unattached, _screen.Claims.Where(claim => claim.ActivityId is null).ToList(), _keepUnattached, item => item.Id, nameof(CareClaim.ServiceDate));
-                Bind(_queue, _screen.Queue.ToList(), _keepRequest, item => item.RequestId ?? Guid.Empty, nameof(CareQueueRow.Date));
+                Bind(_queue, _screen.QueueActivities.ToList(), _keepQueueActivity, item => item.ActivityId, nameof(CareQueueActivity.Date));
+                var deposits = _care.ReimbursementDeposits(Deposit).ToList();
+                foreach (var record in deposits)
+                    record.Account = AccountToShow(AccountName(record.TargetAccountId), record.Account);
+                Bind(_records, deposits, _keepDeposit, item => item.TransactionId, nameof(CareReimbursementRecord.Date));
                 _unattachedHint.Text = UnattachedHintText;
             }
             finally
@@ -460,7 +653,77 @@ namespace THMS.UI.WinForms
                 _loading = false;
             }
 
+            ShowActivities();
+            ShowQueueRequests();
+            ShowRecordActivities();
+        }
+
+        private void ShowActivities()
+        {
+            if (_loading)
+                return;
+            _suspend = true;
+            try
+            {
+                var year = SelectedYear();
+                var rows = _screen.Activities
+                    .Where(activity => year is int value && activity.Date.Year == value)
+                    .ToList();
+                if (_keepActivity is Guid kept && rows.All(activity => activity.Id != kept))
+                    _keepActivity = null;
+                Bind(_activities, rows, _keepActivity, item => item.Id, nameof(CareActivityRow.Date));
+                if (_activities.CurrentRow?.DataBoundItem is not CareActivityRow
+                    && _activities.Rows.Count > 0
+                    && _activities.Rows[0].Cells.Count > 0)
+                    _activities.CurrentCell = _activities.Rows[0].Cells[0];
+            }
+            finally
+            {
+                _suspend = false;
+            }
+
+            _keepYear = SelectedYear() ?? _keepYear;
+            if (SelectedActivity() is CareActivityRow selected)
+                _keepActivity = selected.Id;
             ShowDetail();
+        }
+
+        private void SelectKeptYear()
+        {
+            var available = _screen.Years.Select(row => row.Year).ToList();
+            var year = _keepYear is int kept && available.Contains(kept)
+                ? kept
+                : available.Count == 0 ? (int?)null : available.Max();
+            if (year is not int selected)
+                return;
+            foreach (DataGridViewRow row in _years.Rows)
+            {
+                if (row.DataBoundItem is CareYearRow item && item.Year == selected && row.Cells.Count > 0)
+                {
+                    _years.CurrentCell = row.Cells[0];
+                    _keepYear = selected;
+                    return;
+                }
+            }
+        }
+
+        private void Keep(CareActivity activity) => Keep(activity.Id, activity.OccurredOn);
+
+        private void Keep(CareActivityRow row) => Keep(row.Id, row.Date);
+
+        private void Keep(Guid activityId)
+        {
+            var row = _screen.Activities.FirstOrDefault(activity => activity.Id == activityId);
+            if (row is not null)
+                Keep(row);
+            else
+                _keepActivity = activityId;
+        }
+
+        private void Keep(Guid activityId, DateTime occurredOn)
+        {
+            _keepActivity = activityId;
+            _keepYear = occurredOn.Year;
         }
 
         private void ShowDetail()
@@ -484,6 +747,54 @@ namespace THMS.UI.WinForms
             }
 
             UpdateActions();
+        }
+
+        private void ShowQueueRequests()
+        {
+            if (_loading)
+                return;
+            _suspend = true;
+            try
+            {
+                if (_queue.CurrentRow?.DataBoundItem is not CareQueueActivity
+                    && _queue.Rows.Count > 0
+                    && _queue.Rows[0].Cells.Count > 0)
+                    _queue.CurrentCell = _queue.Rows[0].Cells[0];
+                var requests = SelectedQueueActivity()?.Requests.ToList() ?? [];
+                Bind(_queueRequests, requests, _keepRequest, item => item.RequestId ?? Guid.Empty, nameof(CareQueueRow.RequestedOn));
+            }
+            finally
+            {
+                _suspend = false;
+            }
+
+            UpdateActions();
+        }
+
+        private void ShowRecordActivities()
+        {
+            if (_loading)
+                return;
+            _suspend = true;
+            try
+            {
+                var lines = SelectedRecord()?.Activities.ToList() ?? [];
+                Bind(_recordActivities, lines, keep: null, item => item.RequestId, nameof(CareReimbursementActivity.Date));
+            }
+            finally
+            {
+                _suspend = false;
+            }
+
+            UpdateActions();
+        }
+
+        private CareDeposit? Deposit(Guid transactionId)
+        {
+            var posted = _transactions.GetPosted(transactionId);
+            if (posted is null)
+                return null;
+            return new CareDeposit(posted.Date, AccountName(posted.AccountId), posted.Amount);
         }
 
         private IEnumerable<PaymentRow> PaymentRows(Guid? activityId)
@@ -513,6 +824,19 @@ namespace THMS.UI.WinForms
             return (date.Date.AddDays(-14), date.Date.AddDays(60));
         }
 
+        internal static string AccountToShow(string requested, string? received) =>
+            string.IsNullOrEmpty(received) ? requested : received;
+
+        internal static (DateTime From, DateTime Through) ReimbursementWindow(DateTime? requested)
+        {
+            var from = requested is DateTime date && date != default ? date.Date : DateTime.Today;
+            var twoWeeks = from.AddDays(14);
+            var through = twoWeeks < DateTime.Today ? twoWeeks : DateTime.Today;
+            if (through < from)
+                through = from;
+            return (from, through);
+        }
+
         private List<CareTransactionChoice> LoadPaymentChoices(
             DateTime from,
             DateTime through,
@@ -535,9 +859,54 @@ namespace THMS.UI.WinForms
                     Date = item.Date,
                     Account = names.TryGetValue(item.AccountId, out var name) ? name : "",
                     Description = item.Description ?? "",
-                    Amount = item.Amount
+                    Amount = item.Amount,
+                    AlreadyApplied = AppliedByTransaction().GetValueOrDefault(item.Id)
                 })
                 .ToList();
+        }
+
+        private Dictionary<Guid, decimal> AppliedByTransaction() =>
+            _screen.Payments
+                .GroupBy(payment => payment.TransactionId)
+                .ToDictionary(
+                    group => group.Key,
+                    group => CarePaymentAllocation.Cents(group.Sum(payment => payment.Amount)));
+
+        private IReadOnlyList<CarePaymentAuditRow> AuditActivities(DateTime from, DateTime through) =>
+            _care.OverAppliedPayments(from, through, ChargeAmount)
+                .Select(problem =>
+                {
+                    var transaction = DescribeTransaction(problem.TransactionId);
+                    return new CarePaymentAuditRow
+                    {
+                        Activities = string.Join("; ", problem.Activities),
+                        Date = transaction?.Date,
+                        Account = transaction?.Account ?? "",
+                        Description = transaction?.Description ?? "Transaction",
+                        Charge = problem.TransactionAmount,
+                        Applied = problem.Applied
+                    };
+                })
+                .ToList();
+
+        private decimal? ChargeAmount(Guid transactionId) => DescribeTransaction(transactionId)?.Amount;
+
+        private CareTransactionChoice? DescribeTransaction(Guid transactionId)
+        {
+            if (_transactionIndex.TryGetValue(transactionId, out var known))
+                return known;
+            var posted = _transactions.GetPosted(transactionId);
+            if (posted is null)
+                return null;
+            return new CareTransactionChoice
+            {
+                TransactionId = posted.Id,
+                AccountId = posted.AccountId,
+                Date = posted.Date,
+                Account = AccountName(posted.AccountId),
+                Description = posted.Description ?? "",
+                Amount = posted.Amount
+            };
         }
 
         private void RefreshTransactions()
@@ -581,36 +950,44 @@ namespace THMS.UI.WinForms
 
         private void Remember()
         {
+            _keepYear = SelectedYear() ?? _keepYear;
             _keepActivity = SelectedActivity()?.Id ?? _keepActivity;
             _keepClaim = SelectedClaim()?.Id;
             _keepUnattached = SelectedUnattached()?.Id;
             _keepPayment = SelectedPayment()?.Id;
             _keepUncovered = SelectedUncovered()?.Id;
-            _keepRequest = SelectedQueue()?.RequestId;
+            _keepQueueActivity = SelectedQueueActivity()?.ActivityId ?? _keepQueueActivity;
+            _keepRequest = SelectedRequest()?.RequestId;
+            _keepDeposit = SelectedRecord()?.TransactionId;
         }
 
         private void UpdateActions()
         {
             var activity = SelectedActivity();
-            var queue = SelectedQueue();
             _deleteActivity.Enabled = activity is not null;
             _noClaim.Enabled = activity is not null;
             _unlinkClaim.Enabled = SelectedClaim() is not null;
             _linkPayment.Enabled = true;
+            _editPayment.Enabled = SelectedPayment() is not null;
             _removePayment.Enabled = SelectedPayment() is not null;
             _addUncovered.Enabled = activity is not null;
             _removeUncovered.Enabled = SelectedUncovered() is not null;
-            _request.Enabled = queue?.Kind == CareQueueKind.ReadyToReimburse;
-            _reconcile.Enabled = queue?.Kind == CareQueueKind.Requested;
-            _removeRequest.Enabled = queue?.RequestId is Guid;
+            _request.Enabled = SelectedQueueActivity()?.Ready > 0;
+            _reconcile.Enabled = SelectedRequest()?.Kind == CareQueueKind.Requested;
+            _removeRequest.Enabled = SelectedRequest()?.RequestId is Guid;
+            _applyToActivity.Enabled = SelectedRecord() is { Unaccounted: > 0 };
         }
+
+        private int? SelectedYear() => (_years.CurrentRow?.DataBoundItem as CareYearRow)?.Year;
 
         private CareActivityRow? SelectedActivity() => _activities.CurrentRow?.DataBoundItem as CareActivityRow;
         private CareClaim? SelectedClaim() => _claims.CurrentRow?.DataBoundItem as CareClaim;
         private CareClaim? SelectedUnattached() => _unattached.CurrentRow?.DataBoundItem as CareClaim;
         private PaymentRow? SelectedPayment() => _payments.CurrentRow?.DataBoundItem as PaymentRow;
         private CareUncoveredExpense? SelectedUncovered() => _uncovered.CurrentRow?.DataBoundItem as CareUncoveredExpense;
-        private CareQueueRow? SelectedQueue() => _queue.CurrentRow?.DataBoundItem as CareQueueRow;
+        private CareQueueActivity? SelectedQueueActivity() => _queue.CurrentRow?.DataBoundItem as CareQueueActivity;
+        private CareQueueRow? SelectedRequest() => _queueRequests.CurrentRow?.DataBoundItem as CareQueueRow;
+        private CareReimbursementRecord? SelectedRecord() => _records.CurrentRow?.DataBoundItem as CareReimbursementRecord;
 
         private void EnableDrop(Control target)
         {
@@ -655,12 +1032,16 @@ namespace THMS.UI.WinForms
             _layingOut = true;
             try
             {
+                if (!ApplySplit(_yearSplit, 1, 3, 120))
+                    return;
                 if (!ApplySplit(_bandSplit, 1, 1, 120))
                     return;
                 if (!ApplySplit(_claimSplit, 1, 2, 120))
                     return;
                 if (!ApplySplit(_paymentSplit, 1, 1, 120))
                     return;
+                ApplySplit(_queueSplit, 1, 1, 120);
+                ApplySplit(_recordSplit, 1, 1, 120);
                 if (Visible)
                     _splitsReady = true;
             }
@@ -953,14 +1334,21 @@ namespace THMS.UI.WinForms
         private static void FitHeader(DataGridView grid, DataGridViewColumn column)
         {
             var font = grid.ColumnHeadersDefaultCellStyle.Font ?? grid.Font;
-            var textWidth = TextRenderer.MeasureText(
-                column.HeaderText,
+            var needed = TextWidth(column.HeaderText, font);
+            if (column.DefaultCellStyle.Format == "c2"
+                && ((grid.Name == "Activities" && column.DataPropertyName is nameof(CareActivityRow.Cost) or nameof(CareActivityRow.Paid))
+                    || grid.Name is "ReimbursementRecords" or "ReimbursementActivities" or "ReimbursementRequests" or "ReimbursementQueue"))
+                needed = Math.Max(needed, TextWidth((-99999.99m).ToString("C2"), font));
+            if (column.MinimumWidth < needed)
+                column.MinimumWidth = needed;
+        }
+
+        private static int TextWidth(string text, Font font) =>
+            TextRenderer.MeasureText(
+                text,
                 font,
                 Size.Empty,
                 TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width + 24;
-            if (column.MinimumWidth < textWidth)
-                column.MinimumWidth = textWidth;
-        }
 
         private static DataGridViewTextBoxColumn Column(string property, string header) => new()
         {
@@ -985,6 +1373,13 @@ namespace THMS.UI.WinForms
             column.DefaultCellStyle.Format = "c2";
             column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
             column.FillWeight = 70;
+            return column;
+        }
+
+        private static DataGridViewTextBoxColumn ActivityAmount(string property, string header)
+        {
+            var column = Money(property, header);
+            column.FillWeight = 140;
             return column;
         }
 

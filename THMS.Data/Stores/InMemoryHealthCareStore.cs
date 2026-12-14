@@ -9,6 +9,7 @@ namespace THMS.Data.Stores
         private readonly List<CarePayment> _payments = [];
         private readonly List<CareUncoveredExpense> _uncovered = [];
         private readonly List<CareReimbursementRequest> _requests = [];
+        private readonly Dictionary<string, CareClaimColumnMap> _claimMaps = new(StringComparer.OrdinalIgnoreCase);
 
         public IReadOnlyList<CareActivity> GetActivities() => _activities.Select(Copy).ToList();
 
@@ -66,6 +67,12 @@ namespace THMS.Data.Stores
         }
 
         public void DeleteRequest(Guid id) => _requests.RemoveAll(item => item.Id == id);
+
+        public CareClaimColumnMap? GetClaimColumnMap(string headerKey) =>
+            _claimMaps.TryGetValue(headerKey, out var map) ? Copy(map) : null;
+
+        public void SaveClaimColumnMap(CareClaimColumnMap map) =>
+            _claimMaps[map.HeaderKey] = Copy(map);
 
         private static void Touch(BaseDomainModel model)
         {
@@ -138,8 +145,21 @@ namespace THMS.Data.Stores
             ModifiedOn = request.ModifiedOn,
             ActivityId = request.ActivityId,
             AccountId = request.AccountId,
+            RequestedOn = request.RequestedOn,
             Amount = request.Amount,
             TransactionId = request.TransactionId
+        };
+
+        private static CareClaimColumnMap Copy(CareClaimColumnMap map) => new()
+        {
+            HeaderKey = map.HeaderKey,
+            ServiceDateColumn = map.ServiceDateColumn,
+            PatientColumn = map.PatientColumn,
+            ProviderColumn = map.ProviderColumn,
+            StatusColumn = map.StatusColumn,
+            BilledColumn = map.BilledColumn,
+            PlanPaidColumn = map.PlanPaidColumn,
+            PatientResponsibilityColumn = map.PatientResponsibilityColumn
         };
     }
 }

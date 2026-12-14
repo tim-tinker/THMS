@@ -83,6 +83,9 @@ namespace THMS.Logic.Orchestrators
                 _store.GetPostedTransferTransactions(start, end).ToList());
         }
 
+        public PostedTransaction? GetPosted(Guid id) =>
+            _store.GetPostedTransaction(id) ?? _store.GetPostedTransferTransaction(id);
+
         public (List<PostedTransaction> Posted, List<PostedTransferTransaction> Transfers) GetPostedActivity(
             DateTime start,
             DateTime end,

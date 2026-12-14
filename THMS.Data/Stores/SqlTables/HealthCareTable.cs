@@ -53,13 +53,36 @@ namespace THMS.Data.Stores.SqlTables
                     ActivityId TEXT NOT NULL,
                     AccountId TEXT NOT NULL,
                     Amount REAL NOT NULL,
+                    RequestedOn TEXT NOT NULL,
                     TransactionId TEXT,
                     CreatedOn TEXT NOT NULL,
                     ModifiedOn TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS CareClaimColumnMap (
+                    HeaderKey TEXT PRIMARY KEY,
+                    ServiceDateColumn TEXT NOT NULL,
+                    PatientColumn TEXT NOT NULL,
+                    ProviderColumn TEXT NOT NULL,
+                    StatusColumn TEXT NOT NULL,
+                    BilledColumn TEXT NOT NULL,
+                    PlanPaidColumn TEXT NOT NULL,
+                    PatientResponsibilityColumn TEXT NOT NULL
                 );";
             cmd.ExecuteNonQuery();
             DropColumnIfExists(conn, "CareClaim", "InsurerBalance");
             DropColumnIfExists(conn, "CareClaim", "InsurerPayments");
+            SqliteSchema.EnsureColumn(conn, "CareReimbursementRequest", "RequestedOn", "TEXT");
+            BackfillRequestedOn(conn);
+        }
+
+        private static void BackfillRequestedOn(SqliteConnection conn)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                UPDATE CareReimbursementRequest
+                SET RequestedOn = CreatedOn
+                WHERE RequestedOn IS NULL OR RequestedOn = '';";
+            cmd.ExecuteNonQuery();
         }
 
         private static void DropColumnIfExists(SqliteConnection conn, string tableName, string columnName)
@@ -251,12 +274,13 @@ namespace THMS.Data.Stores.SqlTables
             Execute(conn, "DELETE FROM CareUncoveredExpense WHERE Id = @Id;", cmd => cmd.Parameters.AddWithValue("@Id", id.ToString()));
 
         public void UpsertRequest(SqliteConnection conn, CareReimbursementRequest request) => Execute(conn, @"
-            INSERT INTO CareReimbursementRequest (Id, ActivityId, AccountId, Amount, TransactionId, CreatedOn, ModifiedOn)
-            VALUES (@Id, @ActivityId, @AccountId, @Amount, @TransactionId, @CreatedOn, @ModifiedOn)
+            INSERT INTO CareReimbursementRequest (Id, ActivityId, AccountId, Amount, RequestedOn, TransactionId, CreatedOn, ModifiedOn)
+            VALUES (@Id, @ActivityId, @AccountId, @Amount, @RequestedOn, @TransactionId, @CreatedOn, @ModifiedOn)
             ON CONFLICT(Id) DO UPDATE SET
                 ActivityId = excluded.ActivityId,
                 AccountId = excluded.AccountId,
                 Amount = excluded.Amount,
+                RequestedOn = excluded.RequestedOn,
                 TransactionId = excluded.TransactionId,
                 ModifiedOn = excluded.ModifiedOn;",
             cmd =>
@@ -265,6 +289,7 @@ namespace THMS.Data.Stores.SqlTables
                 cmd.Parameters.AddWithValue("@ActivityId", request.ActivityId.ToString());
                 cmd.Parameters.AddWithValue("@AccountId", request.AccountId.ToString());
                 cmd.Parameters.AddWithValue("@Amount", request.Amount);
+                cmd.Parameters.AddWithValue("@RequestedOn", request.RequestedOn);
                 cmd.Parameters.AddWithValue("@TransactionId", request.TransactionId is Guid transactionId ? transactionId.ToString() : DBNull.Value);
                 Stamps(cmd, request);
             });
@@ -272,7 +297,7 @@ namespace THMS.Data.Stores.SqlTables
         public CareReimbursementRequest? GetRequest(SqliteConnection conn, Guid id)
         {
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT Id, ActivityId, AccountId, Amount, TransactionId, CreatedOn, ModifiedOn FROM CareReimbursementRequest WHERE Id = @Id;";
+            cmd.CommandText = "SELECT Id, ActivityId, AccountId, Amount, RequestedOn, TransactionId, CreatedOn, ModifiedOn FROM CareReimbursementRequest WHERE Id = @Id;";
             cmd.Parameters.AddWithValue("@Id", id.ToString());
             using var reader = cmd.ExecuteReader();
             return reader.Read() ? ReadRequest(reader) : null;
@@ -281,7 +306,7 @@ namespace THMS.Data.Stores.SqlTables
         public List<CareReimbursementRequest> GetRequests(SqliteConnection conn)
         {
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT Id, ActivityId, AccountId, Amount, TransactionId, CreatedOn, ModifiedOn FROM CareReimbursementRequest;";
+            cmd.CommandText = "SELECT Id, ActivityId, AccountId, Amount, RequestedOn, TransactionId, CreatedOn, ModifiedOn FROM CareReimbursementRequest;";
             var items = new List<CareReimbursementRequest>();
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
@@ -291,6 +316,57 @@ namespace THMS.Data.Stores.SqlTables
 
         public void DeleteRequest(SqliteConnection conn, Guid id) =>
             Execute(conn, "DELETE FROM CareReimbursementRequest WHERE Id = @Id;", cmd => cmd.Parameters.AddWithValue("@Id", id.ToString()));
+
+        public void UpsertClaimColumnMap(SqliteConnection conn, CareClaimColumnMap map) => Execute(conn, @"
+            INSERT INTO CareClaimColumnMap (
+                HeaderKey, ServiceDateColumn, PatientColumn, ProviderColumn, StatusColumn,
+                BilledColumn, PlanPaidColumn, PatientResponsibilityColumn)
+            VALUES (
+                @HeaderKey, @ServiceDateColumn, @PatientColumn, @ProviderColumn, @StatusColumn,
+                @BilledColumn, @PlanPaidColumn, @PatientResponsibilityColumn)
+            ON CONFLICT(HeaderKey) DO UPDATE SET
+                ServiceDateColumn = excluded.ServiceDateColumn,
+                PatientColumn = excluded.PatientColumn,
+                ProviderColumn = excluded.ProviderColumn,
+                StatusColumn = excluded.StatusColumn,
+                BilledColumn = excluded.BilledColumn,
+                PlanPaidColumn = excluded.PlanPaidColumn,
+                PatientResponsibilityColumn = excluded.PatientResponsibilityColumn;",
+            cmd =>
+            {
+                cmd.Parameters.AddWithValue("@HeaderKey", map.HeaderKey);
+                cmd.Parameters.AddWithValue("@ServiceDateColumn", map.ServiceDateColumn);
+                cmd.Parameters.AddWithValue("@PatientColumn", map.PatientColumn);
+                cmd.Parameters.AddWithValue("@ProviderColumn", map.ProviderColumn);
+                cmd.Parameters.AddWithValue("@StatusColumn", map.StatusColumn);
+                cmd.Parameters.AddWithValue("@BilledColumn", map.BilledColumn);
+                cmd.Parameters.AddWithValue("@PlanPaidColumn", map.PlanPaidColumn);
+                cmd.Parameters.AddWithValue("@PatientResponsibilityColumn", map.PatientResponsibilityColumn);
+            });
+
+        public CareClaimColumnMap? GetClaimColumnMap(SqliteConnection conn, string headerKey)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                SELECT HeaderKey, ServiceDateColumn, PatientColumn, ProviderColumn, StatusColumn,
+                       BilledColumn, PlanPaidColumn, PatientResponsibilityColumn
+                FROM CareClaimColumnMap WHERE HeaderKey = @HeaderKey;";
+            cmd.Parameters.AddWithValue("@HeaderKey", headerKey);
+            using var reader = cmd.ExecuteReader();
+            return reader.Read() ? ReadClaimColumnMap(reader) : null;
+        }
+
+        private static CareClaimColumnMap ReadClaimColumnMap(SqliteDataReader reader) => new()
+        {
+            HeaderKey = reader.GetString(0),
+            ServiceDateColumn = reader.GetString(1),
+            PatientColumn = reader.GetString(2),
+            ProviderColumn = reader.GetString(3),
+            StatusColumn = reader.GetString(4),
+            BilledColumn = reader.GetString(5),
+            PlanPaidColumn = reader.GetString(6),
+            PatientResponsibilityColumn = reader.GetString(7)
+        };
 
         private static CareActivity ReadActivity(SqliteDataReader reader) => new()
         {
@@ -347,9 +423,10 @@ namespace THMS.Data.Stores.SqlTables
             ActivityId = Guid.Parse(reader.GetString(1)),
             AccountId = Guid.Parse(reader.GetString(2)),
             Amount = Money(reader, 3),
-            TransactionId = reader.IsDBNull(4) || !Guid.TryParse(reader.GetString(4), out var transactionId) ? null : transactionId,
-            CreatedOn = reader.GetDateTime(5),
-            ModifiedOn = reader.GetDateTime(6)
+            RequestedOn = reader.IsDBNull(4) ? reader.GetDateTime(6).Date : reader.GetDateTime(4).Date,
+            TransactionId = reader.IsDBNull(5) || !Guid.TryParse(reader.GetString(5), out var transactionId) ? null : transactionId,
+            CreatedOn = reader.GetDateTime(6),
+            ModifiedOn = reader.GetDateTime(7)
         };
 
         private static decimal Money(SqliteDataReader reader, int ordinal) =>

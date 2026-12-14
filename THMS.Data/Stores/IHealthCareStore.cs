@@ -25,5 +25,8 @@ namespace THMS.Data.Stores
         CareReimbursementRequest? GetRequest(Guid id);
         void SaveRequest(CareReimbursementRequest request);
         void DeleteRequest(Guid id);
+
+        CareClaimColumnMap? GetClaimColumnMap(string headerKey);
+        void SaveClaimColumnMap(CareClaimColumnMap map);
     }
 }

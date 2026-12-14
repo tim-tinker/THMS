@@ -7,6 +7,18 @@ namespace THMS.UI.WinForms.Controls
         DateTime through,
         Guid? accountId);
 
+    internal delegate IReadOnlyList<CarePaymentAuditRow> CareActivityAudit(DateTime from, DateTime through);
+
+    internal sealed class CarePaymentAuditRow
+    {
+        public string Activities { get; init; } = "";
+        public DateTime? Date { get; init; }
+        public string Account { get; init; } = "";
+        public string Description { get; init; } = "";
+        public decimal Charge { get; init; }
+        public decimal Applied { get; init; }
+    }
+
     internal sealed class CareTransactionChoice
     {
         public Guid TransactionId { get; init; }
@@ -15,6 +27,7 @@ namespace THMS.UI.WinForms.Controls
         public string Account { get; init; } = "";
         public string Description { get; init; } = "";
         public decimal Amount { get; init; }
+        public decimal AlreadyApplied { get; init; }
     }
 
     internal sealed class CareTransactionDialog : Form
@@ -40,6 +53,14 @@ namespace THMS.UI.WinForms.Controls
         private readonly ComboBox _account = new() { Name = "Account", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
         private readonly List<Guid?> _accountIds = [];
         private readonly CareTransactionSearch? _searcher;
+        private readonly CareActivityAudit? _audit;
+        private readonly bool _canLink;
+        private readonly Panel? _auditPanel;
+        private readonly Label? _auditLabel;
+        private readonly DataGridView? _auditGrid;
+        private ThmsButton? _link;
+        private ThmsButton? _create;
+        private Label? _left;
         private List<CareTransactionChoice> _choices;
 
         public CareTransactionDialog(
@@ -56,8 +77,22 @@ namespace THMS.UI.WinForms.Controls
             DateTime from,
             DateTime through,
             IReadOnlyList<Account> accounts,
-            bool canLink)
-            : this([], captureAmount: true, "Payment", canLink, search, accounts, from, through)
+            bool canLink,
+            CareActivityAudit? audit = null,
+            Guid? selectedAccountId = null,
+            bool captureAmount = true,
+            string? title = null)
+            : this(
+                [],
+                captureAmount,
+                title ?? (captureAmount ? "Payment" : "Reconcile Reimbursement"),
+                canLink,
+                search,
+                accounts,
+                from,
+                through,
+                audit,
+                selectedAccountId)
         {
         }
 
@@ -69,9 +104,13 @@ namespace THMS.UI.WinForms.Controls
             CareTransactionSearch? search,
             IReadOnlyList<Account>? accounts,
             DateTime from,
-            DateTime through)
+            DateTime through,
+            CareActivityAudit? audit = null,
+            Guid? selectedAccountId = null)
         {
             _searcher = search;
+            _audit = audit;
+            _canLink = canLink;
             _choices = choices.OrderByDescending(choice => choice.Date).ToList();
             Text = title;
             StartPosition = FormStartPosition.CenterParent;
@@ -112,6 +151,13 @@ namespace THMS.UI.WinForms.Controls
                 }
 
                 _account.SelectedIndex = 0;
+                if (selectedAccountId is Guid id)
+                {
+                    var index = _accountIds.FindIndex(item => item == id);
+                    if (index >= 0)
+                        _account.SelectedIndex = index;
+                }
+
                 var find = new ThmsButton { Text = "Find", Name = "Find" };
                 find.Click += (_, _) => Find();
                 filters = FilterBar(find);
@@ -142,7 +188,7 @@ namespace THMS.UI.WinForms.Controls
             Control? amountRow = null;
             if (captureAmount)
             {
-                _amount = CareUncoveredDialog.MoneyInput("Amount");
+                _amount = CareUncoveredDialog.MoneyInput("Amount", signed: true);
                 _grid.SelectionChanged += (_, _) => PrefillAmount();
                 var row = new FlowLayoutPanel
                 {
@@ -154,24 +200,76 @@ namespace THMS.UI.WinForms.Controls
                 row.Controls.Add(new Label { Text = "Amount to apply", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 8, 8, 0) });
                 _amount.Width = 140;
                 row.Controls.Add(_amount);
+                _left = new Label
+                {
+                    Name = "LeftToApply",
+                    AutoSize = true,
+                    Anchor = AnchorStyles.Left,
+                    Margin = new Padding(12, 8, 0, 0),
+                    UseMnemonic = false
+                };
+                row.Controls.Add(_left);
                 row.Height = Math.Max(48, _amount.PreferredSize.Height + row.Padding.Vertical + 8);
                 amountRow = row;
             }
 
+            if (_audit is not null)
+            {
+                _auditLabel = new Label
+                {
+                    Name = "ActivityCheck",
+                    Dock = DockStyle.Top,
+                    Height = 32,
+                    Padding = new Padding(8, 8, 8, 0),
+                    UseMnemonic = false
+                };
+                _auditGrid = new DataGridView
+                {
+                    Name = "OverApplied",
+                    ReadOnly = true,
+                    AllowUserToAddRows = false,
+                    AllowUserToDeleteRows = false,
+                    AutoGenerateColumns = false,
+                    RowHeadersVisible = false,
+                    SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                    MultiSelect = false,
+                    BackgroundColor = Color.White,
+                    BorderStyle = BorderStyle.None,
+                    Dock = DockStyle.Fill,
+                    Visible = false
+                };
+                DataGridViewUtil.EnableDoubleBuffering(_auditGrid);
+                _auditGrid.Columns.AddRange(
+                    TextColumn(nameof(CarePaymentAuditRow.Activities), "Activities"),
+                    DateColumn(nameof(CarePaymentAuditRow.Date), "Date"),
+                    TextColumn(nameof(CarePaymentAuditRow.Account), "Account"),
+                    TextColumn(nameof(CarePaymentAuditRow.Description), "Description"),
+                    MoneyColumn(nameof(CarePaymentAuditRow.Charge), "Charge"),
+                    MoneyColumn(nameof(CarePaymentAuditRow.Applied), "Applied"));
+                _auditGrid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+                _auditGrid.Columns[nameof(CarePaymentAuditRow.Activities)]!.FillWeight = 220;
+                _auditGrid.Columns[nameof(CarePaymentAuditRow.Description)]!.FillWeight = 180;
+                _auditPanel = new Panel { Name = "ActivityAudit", Dock = DockStyle.Bottom, Height = 40 };
+                _auditPanel.Controls.Add(_auditGrid);
+                _auditPanel.Controls.Add(_auditLabel);
+            }
+
             var cancel = new ThmsButton { Text = "Cancel", DialogResult = DialogResult.Cancel };
-            var save = new ThmsButton
+            _link = new ThmsButton
             {
                 Text = captureAmount ? "Link to activity" : "Reconcile",
                 Name = "Save",
                 Enabled = !captureAmount || canLink
             };
-            save.Click += (_, _) => OnSave(createActivity: false);
-            ThmsButton? create = null;
+            _link.Click += (_, _) => OnSave(createActivity: false);
+            var save = _link;
             if (captureAmount)
             {
-                create = new ThmsButton { Text = "Create activity", Name = "CreateActivity" };
-                create.Click += (_, _) => OnSave(createActivity: true);
+                _create = new ThmsButton { Text = "Create activity", Name = "CreateActivity" };
+                _create.Click += (_, _) => OnSave(createActivity: true);
             }
+
+            ThmsButton? create = _create;
 
             AcceptButton = captureAmount && !canLink ? create : save;
             CancelButton = cancel;
@@ -190,6 +288,8 @@ namespace THMS.UI.WinForms.Controls
 
             var host = new Panel { Dock = DockStyle.Fill };
             host.Controls.Add(_grid);
+            if (_auditPanel is not null)
+                host.Controls.Add(_auditPanel);
             if (amountRow is not null)
                 host.Controls.Add(amountRow);
             host.Controls.Add(searchRow);
@@ -199,7 +299,11 @@ namespace THMS.UI.WinForms.Controls
             Controls.Add(buttons);
             PrefillAmount();
             FitChrome(searchRow, filters as TableLayoutPanel);
-            Load += (_, _) => FitChrome(searchRow, filters as TableLayoutPanel);
+            Load += (_, _) =>
+            {
+                FitChrome(searchRow, filters as TableLayoutPanel);
+                PrefillAmount();
+            };
             FontChanged += (_, _) => FitChrome(searchRow, filters as TableLayoutPanel);
             if (_searcher is not null)
                 Find();
@@ -298,11 +402,13 @@ namespace THMS.UI.WinForms.Controls
                 .OrderByDescending(choice => choice.Date)
                 .ToList();
             ApplyFilter();
+            ShowAudit(from, through);
         }
 
         public Guid TransactionId { get; private set; }
         public DateTime TransactionDate { get; private set; }
         public string TransactionDescription { get; private set; } = "";
+        public decimal TransactionAmount { get; private set; }
         public bool CreateActivity { get; private set; }
         public decimal Amount => _amount?.Value ?? 0;
 
@@ -314,23 +420,64 @@ namespace THMS.UI.WinForms.Controls
                 return;
             }
 
+            if (_amount is { Enabled: false })
+            {
+                MessageBox.Show(this, "Nothing left to apply. Other activities already use this charge.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
             TransactionId = choice.TransactionId;
             TransactionDate = choice.Date;
             TransactionDescription = choice.Description;
+            TransactionAmount = choice.Amount;
             CreateActivity = createActivity;
             DialogResult = DialogResult.OK;
         }
 
+        private void ShowAudit(DateTime from, DateTime through)
+        {
+            if (_audit is null || _auditLabel is null || _auditGrid is null || _auditPanel is null)
+                return;
+            var rows = _audit(from, through).ToList();
+            _auditGrid.DataSource = rows;
+            var problems = rows.Count > 0;
+            _auditGrid.Visible = problems;
+            _auditLabel.Text = problems
+                ? "Activities in this range have payments that add up to more than the charge."
+                : "Activities in this range: payment totals are within their charges.";
+            _auditPanel.Height = problems ? _auditLabel.Height + 120 : _auditLabel.Height + 8;
+        }
+
         private void PrefillAmount()
         {
-            if (_amount is null || _grid.CurrentRow?.DataBoundItem is not CareTransactionChoice choice)
+            if (_amount is null)
                 return;
-            var applied = Math.Abs(choice.Amount);
-            if (applied < _amount.Minimum)
-                applied = _amount.Minimum;
-            if (applied > _amount.Maximum)
-                applied = _amount.Maximum;
-            _amount.Value = applied;
+            if (_grid.CurrentRow?.DataBoundItem is not CareTransactionChoice choice)
+            {
+                _amount.Enabled = false;
+                if (_left is not null)
+                    _left.Text = "";
+                SetLinkEnabled(false);
+                return;
+            }
+
+            var room = CareAmountLimit.Apply(
+                _amount,
+                choice.Amount,
+                choice.AlreadyApplied,
+                choice.Amount - choice.AlreadyApplied,
+                out var note);
+            if (_left is not null)
+                _left.Text = note;
+            SetLinkEnabled(room);
+        }
+
+        private void SetLinkEnabled(bool room)
+        {
+            if (_link is not null && _amount is not null)
+                _link.Enabled = _canLink && room;
+            if (_create is not null)
+                _create.Enabled = room;
         }
 
         private void ApplyFilter()

@@ -132,6 +132,18 @@ namespace THMS.Data.Stores.SQLite
             FinanceDataRevision.NoteChanged();
         }
 
+        public CareClaimColumnMap? GetClaimColumnMap(string headerKey)
+        {
+            using var conn = Open();
+            return _table.GetClaimColumnMap(conn, headerKey);
+        }
+
+        public void SaveClaimColumnMap(CareClaimColumnMap map)
+        {
+            using var conn = Open();
+            _table.UpsertClaimColumnMap(conn, map);
+        }
+
         private static void Touch(BaseDomainModel model)
         {
             if (model.Id == Guid.Empty)

@@ -16,13 +16,15 @@ namespace THMS.Logic.HealthCare
                 activity => activity.Id,
                 activity => Evaluate(activity, claims, payments, uncovered, requests));
 
+            var activityRows = activities
+                .OrderBy(activity => activity.OccurredOn)
+                .ThenBy(activity => activity.PersonName, StringComparer.OrdinalIgnoreCase)
+                .Select(activity => ToRow(activity, claims, payments, uncovered, queues[activity.Id]))
+                .ToList();
             return new HealthCareScreen
             {
-                Activities = activities
-                    .OrderBy(activity => activity.OccurredOn)
-                    .ThenBy(activity => activity.PersonName, StringComparer.OrdinalIgnoreCase)
-                    .Select(activity => ToRow(activity, claims, payments, uncovered, queues[activity.Id]))
-                    .ToList(),
+                Years = YearRows(activityRows, claims),
+                Activities = activityRows,
                 Claims = claims.OrderBy(claim => claim.ServiceDate).ThenBy(claim => claim.Provider).ToList(),
                 Payments = payments.ToList(),
                 Uncovered = uncovered.ToList(),
@@ -30,6 +32,13 @@ namespace THMS.Logic.HealthCare
                     .SelectMany(rows => rows)
                     .OrderBy(row => Rank(row.Kind))
                     .ThenBy(row => row.Date)
+                    .ThenBy(row => row.Person, StringComparer.OrdinalIgnoreCase)
+                    .ToList(),
+                QueueActivities = activities
+                    .Select(activity => ToQueueActivity(queues[activity.Id]))
+                    .Where(row => row is not null)
+                    .Select(row => row!)
+                    .OrderBy(row => row.Date)
                     .ThenBy(row => row.Person, StringComparer.OrdinalIgnoreCase)
                     .ToList()
             };
@@ -46,20 +55,25 @@ namespace THMS.Logic.HealthCare
             var paid = Cents(payments.Where(payment => payment.ActivityId == activity.Id).Sum(payment => payment.Amount));
             var responsibility = Cents(linked.Sum(claim => claim.PatientResponsibility));
             var uncoveredSum = Cents(uncovered.Where(item => item.ActivityId == activity.Id).Sum(item => item.Amount));
+            // Payments and claim costs use the register's sign: money you paid out is negative,
+            // and a provider refund is positive. The queue speaks in the positive amount you can act on.
+            var spent = Outflow(paid);
+            var owed = Outflow(responsibility);
+            var uncoveredCost = Outflow(uncoveredSum);
             var mine = requests.Where(request => request.ActivityId == activity.Id).OrderBy(request => request.CreatedOn).ToList();
             var rows = new List<CareQueueRow>();
 
             decimal pool;
             if (!activity.ExpectsClaim)
             {
-                pool = paid;
+                pool = spent;
             }
             else
             {
                 // The uncovered line is known before the insurer's share. Pay it from the linked
                 // payments first so a special lens can be reimbursed while the claim is still out.
-                var uncoveredReady = Math.Min(paid, uncoveredSum);
-                var paidAfterUncovered = Cents(paid - uncoveredReady);
+                var uncoveredReady = Math.Min(spent, uncoveredCost);
+                var paidAfterUncovered = Cents(spent - uncoveredReady);
                 decimal claimReady = 0;
                 if (linked.Count == 0)
                 {
@@ -71,8 +85,8 @@ namespace THMS.Logic.HealthCare
                 }
                 else
                 {
-                    claimReady = Math.Min(paidAfterUncovered, responsibility);
-                    var unpaid = Cents(responsibility - claimReady);
+                    claimReady = Math.Min(paidAfterUncovered, owed);
+                    var unpaid = Cents(owed - claimReady);
                     var refund = Cents(paidAfterUncovered - claimReady);
                     if (unpaid > 0)
                     {
@@ -94,7 +108,7 @@ namespace THMS.Logic.HealthCare
 
             var ready = Cents(pool - mine.Sum(request => request.Amount));
             if (ready > 0)
-                rows.Add(Row(activity, CareQueueKind.ReadyToReimburse, ready, ReadyNote(activity, linked.Count, uncoveredSum, responsibility)));
+                rows.Add(Row(activity, CareQueueKind.ReadyToReimburse, ready, ReadyNote(activity, linked.Count, uncoveredCost, owed)));
 
             foreach (var request in mine)
             {
@@ -104,18 +118,100 @@ namespace THMS.Logic.HealthCare
                     ActivityId = activity.Id,
                     RequestId = request.Id,
                     AccountId = request.AccountId,
+                    TransactionId = request.TransactionId,
                     Kind = reconciled ? CareQueueKind.Reconciled : CareQueueKind.Requested,
                     Date = activity.OccurredOn,
+                    RequestedOn = request.RequestedOn == default ? null : request.RequestedOn,
                     Person = activity.PersonName,
                     Description = activity.Description,
                     Amount = request.Amount,
                     Notes = reconciled
-                        ? "Reconciled with a withdrawal from this account."
-                        : "Requested from this account. Reconcile it with the withdrawal."
+                        ? "Reconciled with the deposit."
+                        : "Requested from this account. Reconcile it with the deposit."
                 });
             }
 
             return rows;
+        }
+
+        public static IReadOnlyList<CareReimbursementRecord> Deposits(
+            IReadOnlyList<CareActivity> activities,
+            IReadOnlyList<CareClaim> claims,
+            IReadOnlyList<CarePayment> payments,
+            IReadOnlyList<CareUncoveredExpense> uncovered,
+            IReadOnlyList<CareReimbursementRequest> requests,
+            Func<Guid, CareDeposit?> deposit)
+        {
+            var byActivity = activities.ToDictionary(activity => activity.Id);
+            var totals = activities.ToDictionary(
+                activity => activity.Id,
+                activity => ActivityAmount(Evaluate(activity, claims, payments, uncovered, requests)));
+            return requests
+                .Where(request => request.TransactionId is Guid)
+                .GroupBy(request => request.TransactionId!.Value)
+                .Select(group =>
+                {
+                    var known = deposit(group.Key);
+                    var assigned = Cents(group.Sum(request => request.Amount));
+                    var received = known is CareDeposit money ? Cents(money.Amount) : 0m;
+                    var lines = group
+                        .Select(request =>
+                        {
+                            byActivity.TryGetValue(request.ActivityId, out var activity);
+                            var share = Cents(request.Amount);
+                            return new CareReimbursementActivity
+                            {
+                                RequestId = request.Id,
+                                ActivityId = request.ActivityId,
+                                Date = activity?.OccurredOn ?? default,
+                                Person = activity?.PersonName ?? "",
+                                Description = activity?.Description ?? "",
+                                Assigned = share,
+                                Total = totals.TryGetValue(request.ActivityId, out var total) && total > 0 ? total : share
+                            };
+                        })
+                        .OrderBy(line => line.Date)
+                        .ThenBy(line => line.Person, StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(line => line.Description, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    return new CareReimbursementRecord
+                    {
+                        TransactionId = group.Key,
+                        Date = known?.Date,
+                        Account = known?.Account ?? "",
+                        TargetAccountId = group.Select(request => request.AccountId).FirstOrDefault(id => id != Guid.Empty),
+                        Received = received,
+                        Assigned = assigned,
+                        Unaccounted = Cents(received - assigned),
+                        Activities = lines
+                    };
+                })
+                .OrderBy(record => record.Date ?? DateTime.MaxValue)
+                .ThenBy(record => record.Account, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        private static List<CareYearRow> YearRows(IReadOnlyList<CareActivityRow> activities, IReadOnlyList<CareClaim> claims)
+        {
+            return activities
+                .GroupBy(activity => activity.Date.Year)
+                .OrderBy(group => group.Key)
+                .Select(group =>
+                {
+                    var ids = group.Select(activity => activity.Id).ToHashSet();
+                    var linked = claims.Where(claim => claim.ActivityId is Guid id && ids.Contains(id)).ToList();
+                    return new CareYearRow
+                    {
+                        Year = group.Key,
+                        Activities = group.Count(),
+                        Billed = Cents(linked.Sum(claim => claim.Billed)),
+                        PlanPaid = Cents(linked.Sum(claim => claim.PlanPaid)),
+                        PatientResponsibility = Cents(linked.Sum(claim => claim.PatientResponsibility)),
+                        Paid = Cents(group.Sum(activity => activity.Paid)),
+                        Uncovered = Cents(group.Sum(activity => activity.Uncovered))
+                    };
+                })
+                .ToList();
         }
 
         private static CareActivityRow ToRow(
@@ -135,6 +231,7 @@ namespace THMS.Logic.HealthCare
                 Description = activity.Description,
                 Claims = activity.ExpectsClaim ? linked.ToString() : "None expected",
                 ExpectsClaim = activity.ExpectsClaim,
+                Cost = Cents(claims.Where(claim => claim.ActivityId == activity.Id).Sum(claim => claim.PatientResponsibility)),
                 Paid = Cents(payments.Where(payment => payment.ActivityId == activity.Id).Sum(payment => payment.Amount)),
                 Uncovered = Cents(uncovered.Where(item => item.ActivityId == activity.Id).Sum(item => item.Amount)),
                 Status = Status(activity, queue, claims, uncovered)
@@ -149,11 +246,11 @@ namespace THMS.Logic.HealthCare
         {
             var open = queue
                 .Where(row => row.Kind != CareQueueKind.Reconciled)
-                .Select(row => row.Status)
-                .Distinct()
+                .GroupBy(row => row.Kind)
+                .Select(group => Phrase(group.First()))
                 .ToList();
             if (open.Count > 0)
-                return string.Join(", ", open);
+                return JoinStatus(open);
             if (queue.Any(row => row.Kind == CareQueueKind.Reconciled))
                 return "Reconciled";
 
@@ -163,6 +260,59 @@ namespace THMS.Logic.HealthCare
                 return "Nothing to reimburse";
             return "No payment yet";
         }
+
+        private static CareQueueActivity? ToQueueActivity(IReadOnlyList<CareQueueRow> rows)
+        {
+            if (rows.Count == 0)
+                return null;
+            var first = rows[0];
+            var requests = rows
+                .Where(row => row.Kind is CareQueueKind.Requested or CareQueueKind.Reconciled)
+                .ToList();
+            var ready = Cents(rows.Where(row => row.Kind == CareQueueKind.ReadyToReimburse).Sum(row => row.Amount));
+            var requested = Cents(requests.Sum(row => row.Amount));
+            var parts = rows
+                .Where(row => row.Kind is not CareQueueKind.Requested and not CareQueueKind.Reconciled)
+                .Select(row => row.Kind == CareQueueKind.ProviderRefund ? $"Provider refund {row.Amount:C2}" : row.Status)
+                .ToList();
+            if (requested > 0)
+                parts.Add($"Requested {requested:C2}");
+            return new CareQueueActivity
+            {
+                ActivityId = first.ActivityId,
+                Date = first.Date,
+                Person = first.Person,
+                Description = first.Description,
+                Amount = ActivityAmount(rows),
+                Ready = ready,
+                Status = JoinStatus(parts),
+                Requests = requests
+            };
+        }
+
+        private static decimal ActivityAmount(IReadOnlyList<CareQueueRow> rows)
+        {
+            var ready = Cents(rows.Where(row => row.Kind == CareQueueKind.ReadyToReimburse).Sum(row => row.Amount));
+            var requested = Cents(rows.Where(row => row.Kind is CareQueueKind.Requested or CareQueueKind.Reconciled).Sum(row => row.Amount));
+            var amount = Cents(ready + requested);
+            if (amount == 0)
+                amount = Cents(rows.Where(row => row.Kind is not CareQueueKind.Requested and not CareQueueKind.Reconciled).Sum(row => row.Amount));
+            return amount;
+        }
+
+        private static string JoinStatus(List<string> parts)
+        {
+            var refund = parts.FirstOrDefault(part => part.StartsWith("Provider refund ", StringComparison.Ordinal));
+            if (refund is null)
+                return string.Join(", ", parts);
+            var rest = parts.Where(part => part != refund).ToList();
+            return rest.Count == 0 ? refund + "." : refund + ". " + string.Join(", ", rest) + ".";
+        }
+
+        private static string Phrase(CareQueueRow row) =>
+            row.Kind == CareQueueKind.ProviderRefund
+                ? $"Provider refund {row.Amount:C2}"
+                : row.Status;
 
         private static string ReadyNote(CareActivity activity, int claimCount, decimal uncovered, decimal responsibility)
         {
@@ -198,6 +348,8 @@ namespace THMS.Logic.HealthCare
             CareQueueKind.ProviderRefund => 5,
             _ => 6
         };
+
+        private static decimal Outflow(decimal signed) => signed < 0 ? -signed : 0m;
 
         private static decimal Cents(decimal value) => decimal.Round(value, 2, MidpointRounding.AwayFromZero);
     }

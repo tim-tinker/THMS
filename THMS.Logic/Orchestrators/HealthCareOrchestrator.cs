@@ -21,12 +21,63 @@ namespace THMS.Logic.Orchestrators
             _store = store;
         }
 
-        public HealthCareScreen Load() => CareLedger.Compose(
-            _store.GetActivities(),
-            _store.GetClaims(),
-            _store.GetPayments(),
-            _store.GetUncoveredExpenses(),
-            _store.GetRequests());
+        public HealthCareScreen Load()
+        {
+            StoreCostsAsNegative();
+            return CareLedger.Compose(
+                _store.GetActivities(),
+                _store.GetClaims(),
+                _store.GetPayments(),
+                _store.GetUncoveredExpenses(),
+                _store.GetRequests());
+        }
+
+        public bool AlignPaymentSigns(IReadOnlyDictionary<Guid, decimal> transactionAmounts)
+        {
+            var changed = false;
+            foreach (var payment in _store.GetPayments())
+            {
+                if (!transactionAmounts.TryGetValue(payment.TransactionId, out var transactionAmount) || transactionAmount == 0)
+                    continue;
+                var signed = transactionAmount < 0 ? -Math.Abs(payment.Amount) : Math.Abs(payment.Amount);
+                if (payment.Amount == signed)
+                    continue;
+                payment.Amount = signed;
+                _store.SavePayment(payment);
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private void StoreCostsAsNegative()
+        {
+            foreach (var claim in _store.GetClaims())
+            {
+                var billed = Cost(claim.Billed);
+                var planPaid = Offset(claim.PlanPaid);
+                var responsibility = Cost(claim.PatientResponsibility);
+                if (billed == claim.Billed && planPaid == claim.PlanPaid && responsibility == claim.PatientResponsibility)
+                    continue;
+                claim.Billed = billed;
+                claim.PlanPaid = planPaid;
+                claim.PatientResponsibility = responsibility;
+                _store.SaveClaim(claim);
+            }
+
+            foreach (var expense in _store.GetUncoveredExpenses())
+            {
+                var amount = Cost(expense.Amount);
+                if (amount == expense.Amount)
+                    continue;
+                expense.Amount = amount;
+                _store.SaveUncoveredExpense(expense);
+            }
+        }
+
+        private static decimal Cost(decimal amount) => amount > 0 ? -amount : amount;
+
+        private static decimal Offset(decimal amount) => amount < 0 ? -amount : amount;
 
         public CareActivity? GetActivity(Guid id) => _store.GetActivity(id);
 
@@ -67,9 +118,29 @@ namespace THMS.Logic.Orchestrators
             _store.SaveActivity(activity);
         }
 
-        public (int Added, int Updated) ImportClaims(string path)
+        public CareClaimSheet ReadClaimFile(string path) => ClaimSummaryImporter.ReadSheet(path);
+
+        public CareClaimColumnMap? GetClaimColumnMap(IReadOnlyList<string> headers) =>
+            _store.GetClaimColumnMap(CareClaimColumnMapping.HeaderKey(headers));
+
+        public CareClaimColumnMap SuggestClaimColumnMap(IReadOnlyList<string> headers) =>
+            CareClaimColumnMapping.Suggest(headers);
+
+        public void SaveClaimColumnMap(CareClaimColumnMap map)
         {
-            var incoming = ClaimSummaryImporter.Read(path);
+            if (string.IsNullOrWhiteSpace(map.HeaderKey))
+                throw new InvalidOperationException("The file headings are missing.");
+            _store.SaveClaimColumnMap(map);
+        }
+
+        public (int Added, int Updated) ImportClaims(string path) =>
+            ImportParsed(ClaimSummaryImporter.Read(path));
+
+        public (int Added, int Updated) ImportClaims(CareClaimSheet sheet, CareClaimColumnMap map) =>
+            ImportParsed(ClaimSummaryImporter.Apply(sheet, map));
+
+        private (int Added, int Updated) ImportParsed(IReadOnlyList<CareClaim> incoming)
+        {
             var existing = _store.GetClaims().ToDictionary(MatchKey);
             var added = 0;
             var updated = 0;
@@ -109,19 +180,85 @@ namespace THMS.Logic.Orchestrators
             _store.SaveClaim(claim);
         }
 
-        public void LinkPayment(Guid activityId, Guid transactionId, decimal amount)
+        public void LinkPayment(Guid activityId, Guid transactionId, decimal amount, decimal transactionAmount)
         {
             RequireActivity(activityId);
             if (transactionId == Guid.Empty)
                 throw new InvalidOperationException("Choose a transaction.");
-            if (amount <= 0)
-                throw new InvalidOperationException("The payment amount has to be greater than zero.");
+            amount = CarePaymentAllocation.Cents(amount);
+            if (amount == 0)
+                throw new InvalidOperationException("The payment amount cannot be zero.");
+            var others = AppliedByOthers(transactionId, exceptPaymentId: null);
+            EnsureWithinCharge(amount, transactionAmount, others);
             _store.SavePayment(new CarePayment
             {
                 ActivityId = activityId,
                 TransactionId = transactionId,
-                Amount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero)
+                Amount = amount
             });
+        }
+
+        public void UpdatePaymentAmount(Guid paymentId, decimal amount, decimal? transactionAmount = null)
+        {
+            var payment = _store.GetPayments().FirstOrDefault(item => item.Id == paymentId)
+                ?? throw new InvalidOperationException("That payment is no longer here.");
+            amount = CarePaymentAllocation.Cents(amount);
+            if (amount == 0)
+                throw new InvalidOperationException("The payment amount cannot be zero.");
+            if (transactionAmount is decimal charge)
+                EnsureWithinCharge(amount, charge, AppliedByOthers(payment.TransactionId, payment.Id));
+            payment.Amount = amount;
+            _store.SavePayment(payment);
+        }
+
+        public IReadOnlyList<CareOverAppliedPayment> OverAppliedPayments(
+            DateTime from,
+            DateTime through,
+            Func<Guid, decimal?> transactionAmount)
+        {
+            var start = from.Date;
+            var end = through.Date;
+            if (end < start)
+                (start, end) = (end, start);
+            var activities = _store.GetActivities().ToDictionary(activity => activity.Id);
+            var inRange = activities.Values
+                .Where(activity => activity.OccurredOn.Date >= start && activity.OccurredOn.Date <= end)
+                .Select(activity => activity.Id)
+                .ToHashSet();
+            var payments = _store.GetPayments();
+            var transactionIds = payments
+                .Where(payment => inRange.Contains(payment.ActivityId))
+                .Select(payment => payment.TransactionId)
+                .Distinct();
+            var problems = new List<CareOverAppliedPayment>();
+            foreach (var transactionId in transactionIds)
+            {
+                if (transactionAmount(transactionId) is not decimal charge)
+                    continue;
+                var links = payments.Where(payment => payment.TransactionId == transactionId).ToList();
+                var applied = CarePaymentAllocation.Cents(links.Sum(payment => payment.Amount));
+                if (!CarePaymentAllocation.Exceeds(applied, charge))
+                    continue;
+                var names = links
+                    .Select(payment => activities.TryGetValue(payment.ActivityId, out var activity) ? activity : null)
+                    .Where(activity => activity is not null)
+                    .DistinctBy(activity => activity!.Id)
+                    .OrderBy(activity => activity!.OccurredOn)
+                    .ThenBy(activity => activity!.Description, StringComparer.OrdinalIgnoreCase)
+                    .Select(activity => $"{activity!.PersonName} {activity.Description} ({activity.OccurredOn:d})")
+                    .ToList();
+                problems.Add(new CareOverAppliedPayment
+                {
+                    TransactionId = transactionId,
+                    TransactionAmount = CarePaymentAllocation.Cents(charge),
+                    Applied = applied,
+                    Activities = names
+                });
+            }
+
+            return problems
+                .OrderBy(problem => problem.Activities.FirstOrDefault(), StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
 
         public void RemovePayment(Guid paymentId) => _store.DeletePayment(paymentId);
@@ -132,19 +269,22 @@ namespace THMS.Logic.Orchestrators
             description = description.Trim();
             if (description.Length == 0)
                 throw new InvalidOperationException("Description is required.");
-            if (amount <= 0)
-                throw new InvalidOperationException("The uncovered amount has to be greater than zero.");
+            amount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
+            if (amount == 0)
+                throw new InvalidOperationException("The uncovered amount cannot be zero.");
+            if (amount > 0)
+                amount = -amount;
             _store.SaveUncoveredExpense(new CareUncoveredExpense
             {
                 ActivityId = activityId,
                 Description = description,
-                Amount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero)
+                Amount = amount
             });
         }
 
         public void RemoveUncoveredExpense(Guid expenseId) => _store.DeleteUncoveredExpense(expenseId);
 
-        public void RequestReimbursement(Guid activityId, Guid accountId, decimal amount)
+        public Guid RequestReimbursement(Guid activityId, Guid accountId, decimal amount, DateTime requestedOn)
         {
             RequireActivity(activityId);
             if (accountId == Guid.Empty)
@@ -152,27 +292,74 @@ namespace THMS.Logic.Orchestrators
             amount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
             if (amount <= 0)
                 throw new InvalidOperationException("The request amount has to be greater than zero.");
+            if (requestedOn == default)
+                requestedOn = DateTime.Today;
 
             var ready = ReadyAmount(activityId);
             if (amount > ready)
                 throw new InvalidOperationException("The request is larger than the amount ready to reimburse.");
 
-            _store.SaveRequest(new CareReimbursementRequest
+            var request = new CareReimbursementRequest
             {
                 ActivityId = activityId,
                 AccountId = accountId,
-                Amount = amount
-            });
+                Amount = amount,
+                RequestedOn = requestedOn.Date
+            };
+            _store.SaveRequest(request);
+            return request.Id;
         }
 
-        public void Reconcile(Guid requestId, Guid transactionId)
+        public void Reconcile(Guid requestId, Guid transactionId, decimal depositAmount)
         {
             var request = RequireRequest(requestId);
-            if (transactionId == Guid.Empty)
-                throw new InvalidOperationException("Choose the withdrawal.");
+            if (transactionId == Guid.Empty || depositAmount <= 0)
+                throw new InvalidOperationException("Choose the deposit.");
+            var room = Unaccounted(transactionId, depositAmount, request.Id);
+            if (request.Amount > room)
+                throw new InvalidOperationException($"Only {room:c2} of this deposit is still unaccounted for.");
             request.TransactionId = transactionId;
             _store.SaveRequest(request);
         }
+
+        public Guid ApplyUnaccounted(Guid transactionId, Guid activityId, decimal amount, decimal depositAmount)
+        {
+            RequireActivity(activityId);
+            if (transactionId == Guid.Empty || depositAmount <= 0)
+                throw new InvalidOperationException("Choose the deposit.");
+            amount = CarePaymentAllocation.Cents(amount);
+            if (amount <= 0)
+                throw new InvalidOperationException("The amount has to be greater than zero.");
+            var linked = _store.GetRequests().Where(request => request.TransactionId == transactionId).ToList();
+            if (linked.Count == 0)
+                throw new InvalidOperationException("That deposit is not a reimbursement yet.");
+            var room = Unaccounted(transactionId, depositAmount, exceptRequestId: null);
+            if (amount > room)
+                throw new InvalidOperationException($"Only {room:c2} of this deposit is still unaccounted for.");
+            var ready = ReadyAmount(activityId);
+            if (amount > ready)
+                throw new InvalidOperationException("The amount is larger than what that activity has ready to reimburse.");
+
+            var request = new CareReimbursementRequest
+            {
+                ActivityId = activityId,
+                AccountId = linked[0].AccountId,
+                Amount = amount,
+                RequestedOn = DateTime.Today,
+                TransactionId = transactionId
+            };
+            _store.SaveRequest(request);
+            return request.Id;
+        }
+
+        public IReadOnlyList<CareReimbursementRecord> ReimbursementDeposits(Func<Guid, CareDeposit?> deposit) =>
+            CareLedger.Deposits(
+                _store.GetActivities(),
+                _store.GetClaims(),
+                _store.GetPayments(),
+                _store.GetUncoveredExpenses(),
+                _store.GetRequests(),
+                deposit);
 
         public void RemoveRequest(Guid requestId) => _store.DeleteRequest(requestId);
 
@@ -187,6 +374,27 @@ namespace THMS.Logic.Orchestrators
                     _store.GetRequests())
                 .Where(row => row.Kind == CareQueueKind.ReadyToReimburse)
                 .Sum(row => row.Amount);
+        }
+
+        private decimal Unaccounted(Guid transactionId, decimal depositAmount, Guid? exceptRequestId)
+        {
+            var assigned = CarePaymentAllocation.Cents(_store.GetRequests()
+                .Where(request => request.TransactionId == transactionId && request.Id != exceptRequestId)
+                .Sum(request => request.Amount));
+            return CarePaymentAllocation.Spendable(depositAmount, assigned);
+        }
+
+        private decimal AppliedByOthers(Guid transactionId, Guid? exceptPaymentId) =>
+            CarePaymentAllocation.Cents(_store.GetPayments()
+                .Where(payment => payment.TransactionId == transactionId && payment.Id != exceptPaymentId)
+                .Sum(payment => payment.Amount));
+
+        private static void EnsureWithinCharge(decimal amount, decimal transactionAmount, decimal appliedByOthers)
+        {
+            if (CarePaymentAllocation.Fits(amount, transactionAmount, appliedByOthers))
+                return;
+            var left = CarePaymentAllocation.Spendable(transactionAmount, appliedByOthers);
+            throw new InvalidOperationException($"Only {left:c2} of this charge is left to apply.");
         }
 
         private CareActivity RequireActivity(Guid id) =>
