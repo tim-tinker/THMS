@@ -75,6 +75,37 @@ namespace THMS.UI.WinForms.Controls
             return items;
         }
 
+        public static void BindAssignableCategories(
+            ComboBox combo,
+            IEnumerable<ExpenseCategory> categories,
+            Guid? selectedId)
+        {
+            var all = categories.ToList();
+            var items = ComboItems(all.Where(category => category.IsActive), includeSplit: false)
+                .Where(item => item.Action == CategoryListAction.None)
+                .ToList();
+            if (selectedId is Guid id && items.All(item => item.CategoryId != id))
+            {
+                var extra = all.FirstOrDefault(category => category.Id == id);
+                if (extra is not null)
+                    items.Insert(0, new CategoryListItem(extra.Name, extra.Id, CategoryListAction.None));
+            }
+
+            combo.DropDownStyle = ComboBoxStyle.DropDownList;
+            combo.DisplayMember = nameof(CategoryListItem.Label);
+            combo.DataSource = items;
+            var match = items.FirstOrDefault(item => item.CategoryId == selectedId)
+                ?? items.FirstOrDefault(item => item.CategoryId == DefaultExpenseCategories.PaymentId)
+                ?? items.FirstOrDefault();
+            if (match is not null)
+                combo.SelectedItem = match;
+            if (items.Count > 0)
+            {
+                var longest = items.Max(item => TextRenderer.MeasureText(item.Label, combo.Font).Width);
+                combo.DropDownWidth = Math.Max(combo.Width, longest + SystemInformation.VerticalScrollBarWidth);
+            }
+        }
+
         public static ContextMenuStrip CreateAssignMenu(
             IReadOnlyList<ExpenseCategory> categories,
             Guid? currentId,

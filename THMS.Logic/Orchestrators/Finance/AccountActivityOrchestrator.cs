@@ -1,4 +1,5 @@
 using THMS.Data.Stores;
+using THMS.Domain.Finance.Accounts;
 using THMS.Domain.Finance.Transactions;
 using THMS.Logic.Orchestrators;
 
@@ -38,7 +39,8 @@ namespace THMS.Logic.Orchestrators.Finance
             DateTime date,
             decimal amount,
             string? description,
-            Guid? categoryId)
+            Guid? categoryId,
+            MortgageSleeve sleeve = MortgageSleeve.None)
         {
             EnsureAccount(accountId);
             EnsureAmount(amount);
@@ -48,6 +50,7 @@ namespace THMS.Logic.Orchestrators.Finance
                 Date = date.Date,
                 Amount = amount,
                 Description = Normalize(description),
+                MortgageSleeve = sleeve,
                 ImportedStatus = ImportedStatus.Matched
             };
             ApplyCategory(transaction, categoryId);
@@ -60,29 +63,31 @@ namespace THMS.Logic.Orchestrators.Finance
             DateTime date,
             decimal amount,
             string? description,
-            Guid? categoryId)
+            Guid? categoryId,
+            MortgageSleeve? sleeve = null,
+            bool preserveSplits = false)
         {
             if (_transactions.GetPostedTransferTransaction(id) is PostedTransferTransaction transfer)
             {
-                UpdatePostedTransfer(transfer, date, amount, description, categoryId);
+                UpdatePostedTransfer(transfer, date, amount, description, categoryId, preserveSplits);
                 return;
             }
 
             if (_transactions.GetPostedTransaction(id) is PostedTransaction posted)
             {
-                UpdatePosted(posted, date, amount, description, categoryId);
+                UpdatePosted(posted, date, amount, description, categoryId, sleeve, preserveSplits);
                 return;
             }
 
             if (_transactions.GetFutureSingleTransaction(id) is FutureSingleTransaction futureSingle)
             {
-                UpdateFutureSingle(futureSingle, date, amount, description, categoryId);
+                UpdateFutureSingle(futureSingle, date, amount, description, categoryId, sleeve, preserveSplits);
                 return;
             }
 
             if (_transactions.GetFutureTransferTransaction(id) is FutureTransferTransaction futureTransfer)
             {
-                UpdateFutureTransfer(futureTransfer, date, amount, description, categoryId);
+                UpdateFutureTransfer(futureTransfer, date, amount, description, categoryId, preserveSplits);
                 return;
             }
 
@@ -125,7 +130,8 @@ namespace THMS.Logic.Orchestrators.Finance
             Guid toAccountId,
             DateTime date,
             decimal amount,
-            string? description)
+            string? description,
+            Guid? categoryId = null)
         {
             EnsureAccount(fromAccountId);
             EnsureAccount(toAccountId);
@@ -145,9 +151,69 @@ namespace THMS.Logic.Orchestrators.Finance
                 Origin = ExpectedOrigin.Manual,
                 Status = ExpectedStatus.Planned
             };
-            ApplyCategory(transfer, DefaultExpenseCategories.PaymentId);
+            if (categoryId is Guid chosen)
+                ApplyCategory(transfer, chosen);
+            else
+                ApplyTransferCategory(transfer);
             _transactions.AddFutureTransferTransaction(transfer);
             return transfer;
+        }
+
+        public PostedTransferTransaction AddEscrowTransfer(
+            Guid fromAccountId,
+            Guid toAccountId,
+            DateTime date,
+            decimal amount,
+            string? description,
+            Guid? categoryId = null)
+        {
+            EnsureAccount(fromAccountId);
+            EnsureAccount(toAccountId);
+            if (fromAccountId == toAccountId)
+                throw new InvalidOperationException("Choose a different account for the other side of the transfer.");
+            if (amount <= 0)
+                throw new InvalidOperationException("Amount must be greater than zero.");
+
+            var text = Normalize(description);
+            var outgoing = new PostedTransferTransaction
+            {
+                AccountId = fromAccountId,
+                Date = date.Date,
+                Amount = -amount,
+                Description = text,
+                ImportedStatus = ImportedStatus.Matched,
+                Direction = TransferDirection.Outgoing,
+                FromAccountId = fromAccountId,
+                ToAccountId = toAccountId,
+                MortgageSleeve = MortgageSleeve.Escrow
+            };
+            var incoming = new PostedTransferTransaction
+            {
+                AccountId = toAccountId,
+                Date = date.Date,
+                Amount = amount,
+                Description = text,
+                ImportedStatus = ImportedStatus.Matched,
+                Direction = TransferDirection.Incoming,
+                FromAccountId = fromAccountId,
+                ToAccountId = toAccountId
+            };
+            outgoing.RelatedPostedTransactionId = incoming.Id;
+            incoming.RelatedPostedTransactionId = outgoing.Id;
+            if (categoryId is Guid chosen)
+            {
+                ApplyCategory(outgoing, chosen);
+                ApplyCategory(incoming, chosen);
+            }
+            else
+            {
+                ApplyTransferCategory(outgoing);
+                ApplyTransferCategory(incoming);
+            }
+            _transactions.AddPostedTransferTransaction(outgoing);
+            _transactions.AddPostedTransferTransaction(incoming);
+            new BudgetOrchestrator(_transactions, _accounts).RefreshAffected([outgoing, incoming]);
+            return outgoing;
         }
 
         private void DeletePostedTransfer(PostedTransferTransaction transfer)
@@ -187,13 +253,18 @@ namespace THMS.Logic.Orchestrators.Finance
             DateTime date,
             decimal amount,
             string? description,
-            Guid? categoryId)
+            Guid? categoryId,
+            MortgageSleeve? sleeve,
+            bool preserveSplits)
         {
             EnsureAmount(amount);
-            EnsureSplitEdit(posted, amount, categoryId);
+            if (!preserveSplits)
+                EnsureSplitEdit(posted, amount, categoryId);
             posted.Date = date.Date;
             posted.Amount = amount;
             posted.Description = Normalize(description);
+            if (sleeve is MortgageSleeve chosen)
+                posted.MortgageSleeve = chosen;
             if (!posted.HasSplits)
                 ApplyCategory(posted, categoryId);
             _transactions.UpdatePostedTransaction(posted);
@@ -205,10 +276,12 @@ namespace THMS.Logic.Orchestrators.Finance
             DateTime date,
             decimal amount,
             string? description,
-            Guid? categoryId)
+            Guid? categoryId,
+            bool preserveSplits)
         {
             EnsureAmount(amount);
-            EnsureSplitEdit(transfer, amount, categoryId);
+            if (!preserveSplits)
+                EnsureSplitEdit(transfer, amount, categoryId);
             var previousAmount = transfer.Amount;
             transfer.Date = date.Date;
             transfer.Amount = amount;
@@ -243,13 +316,18 @@ namespace THMS.Logic.Orchestrators.Finance
             DateTime date,
             decimal amount,
             string? description,
-            Guid? categoryId)
+            Guid? categoryId,
+            MortgageSleeve? sleeve,
+            bool preserveSplits)
         {
             EnsureAmount(amount);
-            EnsureSplitEdit(future, amount, categoryId);
+            if (!preserveSplits)
+                EnsureSplitEdit(future, amount, categoryId);
             future.Date = date.Date;
             future.Amount = amount;
             future.Description = Normalize(description);
+            if (sleeve is MortgageSleeve chosen)
+                future.MortgageSleeve = chosen;
             if (!future.HasSplits)
                 ApplyCategory(future, categoryId);
             _transactions.UpdateFutureSingleTransaction(future);
@@ -260,11 +338,13 @@ namespace THMS.Logic.Orchestrators.Finance
             DateTime date,
             decimal amount,
             string? description,
-            Guid? categoryId)
+            Guid? categoryId,
+            bool preserveSplits)
         {
             if (amount <= 0)
                 throw new InvalidOperationException("Amount must be greater than zero.");
-            EnsureSplitEdit(transfer, amount, categoryId);
+            if (!preserveSplits)
+                EnsureSplitEdit(transfer, amount, categoryId);
             transfer.Date = date.Date;
             transfer.Amount = amount;
             transfer.Description = Normalize(description);
@@ -289,6 +369,19 @@ namespace THMS.Logic.Orchestrators.Finance
                 ? _categories.GetCategory(id)
                 : _categories.GetCategory(DefaultExpenseCategories.UncategorizedId);
             category ??= DefaultExpenseCategories.All.First(c => c.Id == DefaultExpenseCategories.UncategorizedId);
+            transaction.ApplyCategory(category);
+        }
+
+        private void ApplyTransferCategory(BaseTransaction transaction)
+        {
+            _categories.EnsureDefaultCategories();
+            var category = _categories.GetAllCategories(includeInactive: true)
+                .Where(item => string.Equals(item.Name.Trim(), DefaultExpenseCategories.Transfer, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(item => item.IsActive)
+                .ThenByDescending(item => item.Role == CategoryRole.Transfer)
+                .FirstOrDefault()
+                ?? _categories.GetCategory(DefaultExpenseCategories.TransferId)
+                ?? DefaultExpenseCategories.All.First(item => item.Id == DefaultExpenseCategories.TransferId);
             transaction.ApplyCategory(category);
         }
 

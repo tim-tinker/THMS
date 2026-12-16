@@ -91,6 +91,8 @@ namespace THMS.UI.WinForms.Controls
 
         private Label lblMortNext;
         private DateTimePicker dtMortNext;
+        private Label lblMortEscrow;
+        private NumericUpDown numMortEscrow;
 
         private Label lblInvestCash;
         private NumericUpDown numInvestCash;
@@ -162,7 +164,7 @@ namespace THMS.UI.WinForms.Controls
             pnlBank = new Panel { Left = 20, Top = 280, Width = 400, Height = 220 };
             pnlCredit = new Panel { Left = 20, Top = 280, Width = 400, Height = 280 };
             pnlLoan = new Panel { Left = 20, Top = 280, Width = 400, Height = 120 };
-            pnlMortgage = new Panel { Left = 20, Top = 280, Width = 400, Height = 160 };
+            pnlMortgage = new Panel { Left = 20, Top = 280, Width = 520, Height = 200 };
             pnlInvestment = new Panel { Left = 20, Top = 280, Width = 400, Height = 110 };
             pnlInternal = new Panel { Left = 20, Top = 280, Width = 400, Height = 80 };
             pnlUntracked = new Panel { Left = 20, Top = 280, Width = 400, Height = 96 };
@@ -331,9 +333,8 @@ namespace THMS.UI.WinForms.Controls
                 btnLeaseHelp
             });
 
-            lblMortPrincipal = FieldLabel("Principal:", 10, 8, 150);
+            lblMortPrincipal = FieldLabel("Amount owed:", 10, 8, 150);
             numMortPrincipal = MoneyBox(panelFieldLeft, 8);
-            numMortPrincipal.Maximum = 1000000;
 
             lblMortRate = FieldLabel("Interest Rate (%):", 10, 44, 150);
             numMortRate = MoneyBox(panelFieldLeft, 44);
@@ -358,11 +359,15 @@ namespace THMS.UI.WinForms.Controls
                 Format = DateTimePickerFormat.Short
             };
 
+            lblMortEscrow = FieldLabel("Escrow available:", 10, 152, 150);
+            numMortEscrow = MoneyBox(panelFieldLeft, 152);
+
             pnlMortgage.Controls.AddRange(new Control[] {
                 lblMortPrincipal, numMortPrincipal,
                 lblMortRate, numMortRate,
                 lblMortTerm, numMortTerm,
-                lblMortNext, dtMortNext
+                lblMortNext, dtMortNext,
+                lblMortEscrow, numMortEscrow
             });
 
             lblInvestCash = FieldLabel("Cash Balance:", 10, 8, 150);
@@ -390,7 +395,7 @@ namespace THMS.UI.WinForms.Controls
 
             lblUntrackedHint = HintLabel(
                 "This is a biller without a tracked ledger. Add statements on Register. " +
-                "Payments come from a bank account.",
+                "Payments come from a bank account or from mortgage escrow.",
                 8, 380, 72);
             pnlUntracked.Controls.Add(lblUntrackedHint);
 

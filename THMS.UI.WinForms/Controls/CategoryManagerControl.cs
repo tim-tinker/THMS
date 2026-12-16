@@ -896,38 +896,50 @@ namespace THMS.UI.WinForms.Controls
             if (parent is null)
                 return;
 
-            var categories = Orchestrator.GetActiveCategories();
+            var categories = Orchestrator.GetActiveCategories().ToList();
+            if (parent.CategoryId is Guid categoryId && categories.All(category => category.Id != categoryId))
+            {
+                var current = Orchestrator.GetCategory(categoryId);
+                if (current is not null)
+                    categories.Add(current);
+            }
             var accounts = _accounts.GetAllAccounts().ToList();
+            var ownerId = parent is BaseSingleAccountTransaction single && single.AccountId != Guid.Empty
+                ? single.AccountId
+                : view.AccountId;
             var existing = parent.Splits.Select(s => s.Clone()).ToList();
             if (existing.Count == 0)
             {
-                var ownerId = parent is BaseSingleAccountTransaction single && single.AccountId != Guid.Empty
-                    ? single.AccountId
-                    : view.AccountId;
                 var counterpart = _transactions.FindTransferCounterpartAccount(parent, ownerId, accounts);
                 existing = [SplitTransactionSeed.Create(parent, counterpart, categories)];
             }
 
-            using var editor = new SplitTransactionEditor(
-                parent.Description ?? view.Description,
-                parent.Amount,
-                existing,
+            var hint = parent is PostedTransferTransaction
+                ? "Negative amounts leave this account. Positive amounts come in."
+                : "Negative amounts leave this account. Positive amounts are deposits.";
+            using var editor = new AccountEntryDialog(
+                hint,
                 categories,
-                accounts);
+                defaultDescription: parent.Description,
+                initialAmount: parent.Amount,
+                initialDate: parent.Date,
+                initialCategoryId: parent.CategoryId,
+                categoryIsSplit: true,
+                accounts: accounts,
+                existingSplits: existing,
+                fundingAccountId: ownerId);
             if (editor.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
 
             try
             {
-                if (!_transactions.TryApplyAsWholeTransfer(parent.Id, editor.Result))
-                    _transactions.ApplySplits(parent.Id, editor.Result);
-
+                editor.ApplyTo(new AccountActivityOrchestrator(), _transactions, parent, editor.Amount, sleeve: null);
                 NoteCatalogChanged();
                 Reload(_selectedCategoryId);
             }
             catch (InvalidOperationException ex)
             {
-                ExceptionDialog.Show(FindForm(), "Split Transaction", ex, icon: MessageBoxIcon.Information);
+                ExceptionDialog.Show(FindForm(), "Edit Transaction", ex, icon: MessageBoxIcon.Information);
             }
         }
 

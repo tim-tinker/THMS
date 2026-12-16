@@ -124,7 +124,7 @@ namespace THMS.Logic.Orchestrators.Finance
                     DestinationName = NameOf(byId, rule.ToAccountId),
                     WebsiteUrl = UrlOf(byId, otherId),
                     FundingAccountId = rule.FromAccountId,
-                    FundingName = NameOf(byId, rule.FromAccountId),
+                    FundingName = FundingNameOf(byId, rule.FromAccountId),
                     OtherAccountId = otherId,
                     OtherAccountName = TransferCounterpartyName(accountId, rule.FromAccountId, rule.ToAccountId, byId),
                     OtherWebsiteUrl = UrlOf(byId, otherId),
@@ -147,7 +147,7 @@ namespace THMS.Logic.Orchestrators.Finance
 
         public IReadOnlyList<Account> GetFundingAccounts() =>
             _accounts.GetAllAccounts()
-                .Where(a => a is BankAccount or CreditAccount)
+                .Where(a => a is BankAccount or CreditAccount or MortgageAccount)
                 .OrderBy(a => a.Name)
                 .ToList();
 
@@ -175,6 +175,20 @@ namespace THMS.Logic.Orchestrators.Finance
                 asOfDate);
         }
 
+        public BalanceProjection? GetEscrowProjection(Guid accountId, DateTime? asOf = null)
+        {
+            var asOfDate = (asOf ?? DateTime.Today).Date;
+            var account = _accounts.GetAllAccounts().FirstOrDefault(item => item.Id == accountId);
+            if (account is not MortgageAccount)
+                return null;
+
+            return AccountBalanceProjection.BuildEscrow(
+                account,
+                _statements.GetForAccount(accountId).ToList(),
+                _transactions,
+                asOfDate);
+        }
+
         public RecurringTransferRule? GetPaymentPlan(Guid accountId) =>
             PaymentPlans(accountId).FirstOrDefault(rule => rule.IsActive)
             ?? PaymentPlans(accountId).FirstOrDefault();
@@ -185,7 +199,8 @@ namespace THMS.Logic.Orchestrators.Finance
             decimal amount,
             RecurrenceFrequency frequency,
             DateTime nextDate,
-            DateTime endDate)
+            DateTime endDate,
+            Guid? categoryId = null)
         {
             if (amount <= 0)
                 throw new InvalidOperationException("Amount must be greater than zero.");
@@ -222,9 +237,7 @@ namespace THMS.Logic.Orchestrators.Finance
             rule.IsActive = true;
             rule.IsPaymentPlan = true;
             rule.IsUserCreated = true;
-            ApplyPaymentCategory(rule);
-            rule.TargetCategoryId = rule.CategoryId;
-            rule.TargetCategory = rule.Category;
+            ApplyPaymentCategory(rule, accountId, categoryId);
 
             if (plans.Any(candidate => candidate.Id == rule.Id))
             {
@@ -259,6 +272,15 @@ namespace THMS.Logic.Orchestrators.Finance
         {
             _transactions.EnsureDefaultCategories();
             return _transactions.GetAllCategories().OrderBy(c => c.Name).ToList();
+        }
+
+        public Guid LastPaymentCategoryId(Guid accountId)
+        {
+            _transactions.EnsureDefaultCategories();
+            var stored = _accounts.GetAllAccounts().FirstOrDefault(account => account.Id == accountId)?.LastPaymentCategoryId;
+            if (stored is Guid id && id != Guid.Empty && _transactions.GetCategory(id) is not null)
+                return id;
+            return DefaultExpenseCategories.PaymentId;
         }
 
         public void RemoveStatementBill(Guid statementId)
@@ -727,7 +749,8 @@ namespace THMS.Logic.Orchestrators.Finance
             decimal amount,
             DateTime payDate,
             string? notes,
-            Guid? statementId = null)
+            Guid? statementId = null,
+            Guid? categoryId = null)
         {
             if (amount <= 0)
                 throw new InvalidOperationException("Amount must be greater than zero.");
@@ -750,6 +773,7 @@ namespace THMS.Logic.Orchestrators.Finance
                 existing.Status = ExpectedStatus.Scheduled;
                 if (!string.IsNullOrWhiteSpace(notes))
                     existing.Description = notes.Trim();
+                ApplyPaymentCategory(existing, destinationAccountId, categoryId);
                 _transactions.UpdateFutureTransferTransaction(existing);
                 return existing;
             }
@@ -768,7 +792,7 @@ namespace THMS.Logic.Orchestrators.Finance
                 IsPlannedPayment = true,
                 Description = string.IsNullOrWhiteSpace(notes) ? "Manual" : notes.Trim()
             };
-            ApplyPaymentCategory(transfer);
+            ApplyPaymentCategory(transfer, destinationAccountId, categoryId);
             _transactions.AddFutureTransferTransaction(transfer);
             AdvancePaymentPlan(destinationAccountId, payDate);
             return transfer;
@@ -871,11 +895,42 @@ namespace THMS.Logic.Orchestrators.Finance
         private static string DisplayName(BillRow row) =>
             string.IsNullOrWhiteSpace(row.Notes) ? row.DestinationName : row.Notes;
 
-        private void ApplyPaymentCategory(BaseTransaction transaction)
+        private void ApplyPaymentCategory(BaseTransaction transaction, Guid accountId, Guid? categoryId)
         {
-            var category = _transactions.GetCategory(DefaultExpenseCategories.PaymentId)
-                ?? DefaultExpenseCategories.All.First(c => c.Id == DefaultExpenseCategories.PaymentId);
+            var category = ResolvePaymentCategory(accountId, categoryId);
             transaction.ApplyCategory(category);
+            if (transaction is FutureTransferTransaction transfer)
+            {
+                transfer.TargetCategoryId = category.Id;
+                transfer.TargetCategory = category.Name;
+            }
+            else if (transaction is RecurringTransferRule rule)
+            {
+                rule.TargetCategoryId = category.Id;
+                rule.TargetCategory = category.Name;
+            }
+
+            RememberPaymentCategory(accountId, category.Id);
+        }
+
+        private ExpenseCategory ResolvePaymentCategory(Guid accountId, Guid? categoryId)
+        {
+            _transactions.EnsureDefaultCategories();
+            var id = categoryId is Guid chosen && chosen != Guid.Empty
+                ? chosen
+                : LastPaymentCategoryId(accountId);
+            return _transactions.GetCategory(id)
+                ?? _transactions.GetCategory(DefaultExpenseCategories.PaymentId)
+                ?? DefaultExpenseCategories.All.First(category => category.Id == DefaultExpenseCategories.PaymentId);
+        }
+
+        private void RememberPaymentCategory(Guid accountId, Guid categoryId)
+        {
+            var account = _accounts.GetAllAccounts().FirstOrDefault(item => item.Id == accountId);
+            if (account is null || account.LastPaymentCategoryId == categoryId)
+                return;
+            account.LastPaymentCategoryId = categoryId;
+            _accounts.UpsertAccount(account);
         }
 
         private IEnumerable<FutureTransferTransaction> UnmatchedTransfers() =>
@@ -1039,7 +1094,7 @@ namespace THMS.Logic.Orchestrators.Finance
                 return;
             }
 
-            ApplyPaymentCategory(target);
+            ApplyPaymentCategory(target, row.DestinationAccountId, row.PaymentCategoryId);
         }
 
         private static void ApplyTransfer(
@@ -1120,6 +1175,9 @@ namespace THMS.Logic.Orchestrators.Finance
         private static string NameOf(IReadOnlyDictionary<Guid, Account> accounts, Guid id) =>
             accounts.TryGetValue(id, out var account) ? account.Name : "";
 
+        private static string FundingNameOf(IReadOnlyDictionary<Guid, Account> accounts, Guid id) =>
+            accounts.TryGetValue(id, out var account) ? PayFromChoice.DisplayName(account) : "";
+
         private static string TransferCounterpartyName(
             Guid viewedAccountId,
             Guid fromAccountId,
@@ -1185,7 +1243,7 @@ namespace THMS.Logic.Orchestrators.Finance
                 DestinationName = NameOf(accounts, expected.ToAccountId),
                 WebsiteUrl = UrlOf(accounts, otherId ?? expected.ToAccountId),
                 FundingAccountId = expected.FromAccountId,
-                FundingName = NameOf(accounts, expected.FromAccountId),
+                FundingName = FundingNameOf(accounts, expected.FromAccountId),
                 OtherAccountId = otherId,
                 OtherAccountName = TransferCounterpartyName(accountId, expected.FromAccountId, expected.ToAccountId, accounts),
                 OtherWebsiteUrl = otherId is Guid other ? UrlOf(accounts, other) : "",

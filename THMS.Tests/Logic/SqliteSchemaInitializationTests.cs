@@ -1,6 +1,8 @@
 using Microsoft.Data.Sqlite;
 using THMS.Data.Stores.SQLite;
+using THMS.Domain.Finance.Accounts;
 using THMS.Domain.Finance.Transactions;
+using THMS.Logic.Finance.Transactions;
 using THMS.Logic.Orchestrators;
 
 namespace THMS.Tests.Logic
@@ -57,6 +59,153 @@ namespace THMS.Tests.Logic
                     orchestrator.GetTransactionsForAccount(savings, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31))
                         .IncomingTransferSplitPosted.Count(),
                     Is.EqualTo(1));
+            }
+            finally
+            {
+                SqliteConnection.ClearAllPools();
+                foreach (var suffix in new[] { "", "-wal", "-shm" })
+                {
+                    var file = path + suffix;
+                    if (File.Exists(file))
+                        File.Delete(file);
+                }
+            }
+        }
+
+        [Test]
+        public void PrincipalExpenseSplit_IsListedOnTheMortgageAccount()
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"thms-mortgage-split-{Guid.NewGuid():N}.db");
+            try
+            {
+                var checking = Guid.NewGuid();
+                var mortgage = Guid.NewGuid();
+                var escrow = Guid.NewGuid();
+                var transactions = new SQLiteTransactionDataStore(path);
+                var posted = new PostedTransaction
+                {
+                    AccountId = checking,
+                    Date = new DateTime(2026, 4, 1),
+                    Description = "RoundPoint mortgage",
+                    Amount = -2000,
+                    ImportedStatus = ImportedStatus.AcceptedNew
+                };
+                transactions.AddPostedTransaction(posted);
+
+                var orchestrator = new TransactionOrchestrator(transactions);
+                orchestrator.ApplySplits(posted.Id,
+                [
+                    new()
+                    {
+                        Amount = -1500,
+                        Type = SplitType.Expense,
+                        CategoryId = DefaultExpenseCategories.PaymentId,
+                        Category = DefaultExpenseCategories.Payment,
+                        FromAccountId = checking,
+                        ToAccountId = mortgage
+                    },
+                    new()
+                    {
+                        Amount = -500,
+                        Type = SplitType.Transfer,
+                        CategoryId = DefaultExpenseCategories.PaymentId,
+                        Category = DefaultExpenseCategories.Payment,
+                        FromAccountId = checking,
+                        ToAccountId = escrow
+                    }
+                ]);
+
+                var reloaded = new SQLiteTransactionDataStore(path);
+                var saved = reloaded.GetPostedTransaction(posted.Id)!;
+                Assert.That(saved.Splits.Single(split => split.Amount == -1500m).ToAccountId, Is.EqualTo(mortgage));
+
+                var again = new TransactionOrchestrator(reloaded);
+                Assert.That(again.SumPostedAmountsBefore(mortgage, new DateTime(2026, 4, 2)), Is.EqualTo(1500m));
+                Assert.That(again.SumPostedAmountsBefore(escrow, new DateTime(2026, 4, 2)), Is.EqualTo(500m));
+                Assert.That(again.SumPostedAmountsBefore(checking, new DateTime(2026, 4, 2)), Is.EqualTo(-2000m));
+                Assert.That(
+                    again.GetTransactionsForAccount(mortgage).IncomingTransferSplitPosted.Count(),
+                    Is.EqualTo(1));
+                Assert.That(
+                    again.GetTransactionsForAccount(escrow).IncomingTransferSplitPosted.Count(),
+                    Is.EqualTo(1));
+            }
+            finally
+            {
+                SqliteConnection.ClearAllPools();
+                foreach (var suffix in new[] { "", "-wal", "-shm" })
+                {
+                    var file = path + suffix;
+                    if (File.Exists(file))
+                        File.Delete(file);
+                }
+            }
+        }
+
+        [Test]
+        public void MortgageAccount_StoresEscrowAndPostsMortgagePaymentPartsSeparately()
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"thms-mortgage-account-{Guid.NewGuid():N}.db");
+            try
+            {
+                var checking = Guid.NewGuid();
+                var mortgageId = Guid.NewGuid();
+                var accounts = new SQLiteAccountDataStore(path);
+                accounts.UpsertAccount(new MortgageAccount
+                {
+                    Id = mortgageId,
+                    Name = "House",
+                    Institution = "RoundPoint",
+                    AccountNumber = "1",
+                    WebsiteUrl = "",
+                    Type = AccountType.Mortgage,
+                    Principal = -200000m,
+                    EscrowBalance = 1400m
+                });
+
+                var transactions = new SQLiteTransactionDataStore(path);
+                var posted = new PostedTransaction
+                {
+                    AccountId = checking,
+                    Date = new DateTime(2026, 4, 1),
+                    Description = "RoundPoint",
+                    Amount = -2000,
+                    ImportedStatus = ImportedStatus.AcceptedNew
+                };
+                transactions.AddPostedTransaction(posted);
+                new TransactionOrchestrator(transactions).ApplySplits(
+                    posted.Id,
+                    MortgagePayment.Build(-2000, checking, mortgageId,
+                    [
+                        new MortgagePaymentPart(MortgageSleeve.Loan, 1500),
+                        new MortgagePaymentPart(MortgageSleeve.Escrow, 500)
+                    ]));
+
+                var loaded = new SQLiteAccountDataStore(path).GetAllAccounts()
+                    .OfType<MortgageAccount>()
+                    .Single(account => account.Id == mortgageId);
+                Assert.That(loaded.EscrowBalance, Is.EqualTo(1400m));
+                Assert.That(loaded.Principal, Is.EqualTo(-200000m));
+
+                var again = new TransactionOrchestrator(new SQLiteTransactionDataStore(path));
+                Assert.That(again.SumLoanActivity(mortgageId, null), Is.EqualTo(1500m));
+                Assert.That(again.SumEscrowActivity(mortgageId, null), Is.EqualTo(500m));
+
+                var interestId = Guid.NewGuid();
+                transactions.AddPostedTransaction(new PostedTransaction
+                {
+                    Id = interestId,
+                    AccountId = mortgageId,
+                    Date = new DateTime(2026, 4, 2),
+                    Description = "Interest",
+                    Amount = -80m,
+                    MortgageSleeve = MortgageSleeve.Loan,
+                    ImportedStatus = ImportedStatus.AcceptedNew
+                });
+                var interest = new SQLiteTransactionDataStore(path).GetPostedTransaction(interestId);
+                Assert.That(interest!.MortgageSleeve, Is.EqualTo(MortgageSleeve.Loan));
+                Assert.That(new TransactionOrchestrator(new SQLiteTransactionDataStore(path)).SumLoanActivity(mortgageId, null), Is.EqualTo(1420m));
+                Assert.That(again.GetTransactionsForAccount(mortgageId).IncomingTransferSplitPosted.Count(), Is.EqualTo(1));
             }
             finally
             {

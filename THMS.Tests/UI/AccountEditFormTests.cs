@@ -184,6 +184,39 @@ namespace THMS.Tests.UI
             }
         }
 
+        [Test]
+        [Apartment(ApartmentState.STA)]
+        public void MortgageEditor_SavesAmountOwedAndEscrow()
+        {
+            using var form = new AccountEditForm(new MortgageAccount
+            {
+                Name = "House",
+                Institution = "RoundPoint",
+                AccountNumber = "1",
+                WebsiteUrl = "",
+                Type = AccountType.Mortgage,
+                Principal = -200000m,
+                EscrowBalance = 1000m
+            });
+            form.Show();
+            try
+            {
+                Assert.That(Box(form, "Amount owed:").Value, Is.EqualTo(-200000m));
+                Assert.That(Box(form, "Escrow available:").Value, Is.EqualTo(1000m));
+                Box(form, "Amount owed:").Value = -198800m;
+                Box(form, "Escrow available:").Value = 1300m;
+                All(form).OfType<Button>().Single(button => button.Text == "Save").PerformClick();
+
+                var saved = (MortgageAccount)form.Account;
+                Assert.That(saved.Principal, Is.EqualTo(-198800m));
+                Assert.That(saved.EscrowBalance, Is.EqualTo(1300m));
+            }
+            finally
+            {
+                form.Close();
+            }
+        }
+
         private static string Tip(Control form, Control control)
         {
             var tips = (ToolTip)typeof(AccountEditForm)

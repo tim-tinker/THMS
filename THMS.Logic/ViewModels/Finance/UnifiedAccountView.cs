@@ -14,6 +14,7 @@
 
         // UI-only fields
         public decimal? Balance { get; set; }
+        public decimal? EscrowBalance { get; set; }
         public decimal? AmountDue { get; set; }
         public decimal? BankCreditAvailable { get; set; }
         public decimal? CreditLimit { get; set; }

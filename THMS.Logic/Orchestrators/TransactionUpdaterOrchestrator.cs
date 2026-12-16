@@ -194,7 +194,16 @@ namespace THMS.Logic.Orchestrators
         private void ApplyAnchor(Account account, PostedBalanceAnchor anchor)
         {
             var activity = _transactionStore.SumPostedAmountsAfter(account.Id, anchor.AsOf)
-                + _transactionStore.SumPostedTransferAmountsAfter(account.Id, anchor.AsOf);
+                + _transactionStore.SumPostedTransferAmountsAfter(account.Id, anchor.AsOf)
+                + _transactionStore.SumIncomingTransferSplitAmounts(account.Id, afterExclusive: anchor.AsOf);
+            if (account is MortgageAccount)
+            {
+                activity = MortgageAccountBalances.WithoutEscrowSleeve(
+                    activity,
+                    _transactionStore.GetPostedTransactions(account.Id),
+                    anchor.AsOf,
+                    _transactionStore.GetPostedTransferTransactions(account.Id));
+            }
             var balance = PostedBalanceCalculator.ComputeFromAnchor(anchor, activity);
             PostedBalanceCalculator.ApplyLedgerBalance(account, balance);
             account.BalanceAsOf = DateTime.Today;

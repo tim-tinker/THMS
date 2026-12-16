@@ -138,6 +138,16 @@ namespace THMS.Logic.Finance.Aggregation
                         var mortgageOwed = PostedBalanceCalculator.ToDisplayBalance(mortgage, mortgage.Principal);
                         totals.Loans += mortgageOwed;
                         totals.LoansAccounts.Add(Line(mortgage, mortgageOwed));
+                        if (mortgage.EscrowBalance != 0)
+                        {
+                            totals.Bank += mortgage.EscrowBalance;
+                            totals.Banks.Add(new FinanceDashboardAccountLine
+                            {
+                                AccountId = mortgage.Id,
+                                Name = $"{mortgage.Name} escrow",
+                                Balance = mortgage.EscrowBalance
+                            });
+                        }
                         break;
                     case InvestmentAccount invested:
                         var investedValue = invested.CashBalance + invested.PositionValue;

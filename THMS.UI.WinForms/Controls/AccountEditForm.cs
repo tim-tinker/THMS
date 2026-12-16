@@ -42,6 +42,12 @@ namespace THMS.UI.WinForms.Controls
             chkAutoPay.CheckedChanged += (_, _) => UpdateAutoPayEnabled();
             BindFields();
             ShowCorrectPanel();
+            const string escrowTip =
+                "Escrow on hand before mortgage payments entered here. Those payments add their escrow portion. A mortgage statement uses the statement escrow instead.";
+            _leaseTips.SetToolTip(lblMortEscrow, escrowTip);
+            _leaseTips.SetToolTip(numMortEscrow, escrowTip);
+            _leaseTips.SetToolTip(lblMortPrincipal, "Negative means you still owe this amount.");
+            _leaseTips.SetToolTip(numMortPrincipal, "Negative means you still owe this amount.");
         }
 
         protected override void OnLoad(EventArgs e)
@@ -147,6 +153,7 @@ namespace THMS.UI.WinForms.Controls
 
                 case MortgageAccount mortgage:
                     numMortPrincipal.Value = Clamp(numMortPrincipal, PostedBalanceCalculator.ToDisplayBalance(mortgage, mortgage.Principal));
+                    numMortEscrow.Value = Clamp(numMortEscrow, mortgage.EscrowBalance);
                     numMortRate.Value = mortgage.InterestRate;
                     numMortTerm.Value = mortgage.TermMonths;
                     dtMortNext.Value = PickerDate(dtMortNext, mortgage.NextPaymentDate);
@@ -217,6 +224,7 @@ namespace THMS.UI.WinForms.Controls
 
                 case MortgageAccount mortgage:
                     mortgage.Principal = PostedBalanceCalculator.ToLedgerBalance(mortgage, numMortPrincipal.Value);
+                    mortgage.EscrowBalance = numMortEscrow.Value;
                     mortgage.InterestRate = numMortRate.Value;
                     mortgage.TermMonths = (int)numMortTerm.Value;
                     mortgage.NextPaymentDate = dtMortNext.Value;
@@ -549,7 +557,7 @@ namespace THMS.UI.WinForms.Controls
         {
             var choices = new List<PayFromChoice> { PayFromChoice.Unspecified };
             choices.AddRange(_accounts
-                .Where(a => a is BankAccount or CreditAccount)
+                .Where(a => a is BankAccount or CreditAccount or MortgageAccount)
                 .Where(a => a.Id != Account.Id)
                 .OrderBy(a => a.Name)
                 .Select(PayFromChoice.From));

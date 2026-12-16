@@ -5,7 +5,10 @@ namespace THMS.UI.WinForms.Controls
 {
     internal sealed class StatementValidationDialog : Form
     {
-        public StatementValidationDialog(string accountName, StatementValidation validation)
+        public StatementValidationDialog(
+            string accountName,
+            StatementValidation validation,
+            StatementValidation? escrow = null)
         {
             ArgumentNullException.ThrowIfNull(validation);
             Text = $"{accountName} validation";
@@ -18,6 +21,42 @@ namespace THMS.UI.WinForms.Controls
             MinimumSize = new Size(720, 480);
             ClientSize = new Size(840, 560);
 
+            if (escrow is null)
+            {
+                var page = CreatePage(validation);
+                page.Dock = DockStyle.Fill;
+                Controls.Add(page);
+            }
+            else
+            {
+                var tabs = new ThmsTabControl { Dock = DockStyle.Fill, MinTabWidth = 110 };
+                tabs.TabPages.Add(Tab("Loan", validation));
+                tabs.TabPages.Add(Tab("Escrow", escrow));
+                Controls.Add(tabs);
+            }
+
+            KeyPreview = true;
+            KeyDown += (_, e) =>
+            {
+                if (e.KeyCode != Keys.Escape)
+                    return;
+                Close();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+            };
+        }
+
+        private TabPage Tab(string title, StatementValidation validation)
+        {
+            var page = new TabPage(title);
+            var content = CreatePage(validation);
+            content.Dock = DockStyle.Fill;
+            page.Controls.Add(content);
+            return page;
+        }
+
+        private Control CreatePage(StatementValidation validation)
+        {
             var header = new Label
             {
                 Dock = DockStyle.Top,
@@ -104,19 +143,12 @@ namespace THMS.UI.WinForms.Controls
             }
 
             grid.SelectionChanged += (_, _) => UpdateSelectedSum();
-            Controls.Add(grid);
-            Controls.Add(summary);
-            Controls.Add(header);
+            var page = new Panel { Dock = DockStyle.Fill };
+            page.Controls.Add(grid);
+            page.Controls.Add(summary);
+            page.Controls.Add(header);
             UpdateSelectedSum();
-            KeyPreview = true;
-            KeyDown += (_, e) =>
-            {
-                if (e.KeyCode != Keys.Escape)
-                    return;
-                Close();
-                e.Handled = true;
-                e.SuppressKeyPress = true;
-            };
+            return page;
         }
 
         private sealed class ValidationSummary : Control

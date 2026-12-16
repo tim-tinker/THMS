@@ -21,6 +21,8 @@ namespace THMS.UI.WinForms.Controls
         private bool _loadingCategories;
         private Guid? _categoryId;
         private Guid? _targetCategoryId;
+        private ComboBox? _sleeve;
+        private Label? _sleeveLabel;
         private Guid? _accountId;
         private Guid? _fromAccountId;
         private Guid? _toAccountId;
@@ -52,6 +54,24 @@ namespace THMS.UI.WinForms.Controls
 
             _ruleOrchestrator = ruleOrchestrator;
             _accountOrchestrator = accountOrchestrator;
+
+            _sleeveLabel = new Label
+            {
+                AutoSize = true,
+                Location = new Point(20, 100),
+                Text = "Applies to:"
+            };
+            _sleeve = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Location = new Point(150, 96),
+                Size = new Size(220, 23)
+            };
+            _sleeve.Items.AddRange(["Loan", "Escrow"]);
+            _sleeve.SelectedIndex = 0;
+            Controls.Add(_sleeveLabel);
+            Controls.Add(_sleeve);
+            cmbAccount.SelectedIndexChanged += (_, _) => UpdateSleeveChoice();
 
             PopulateLookups(preferredAccountId);
 
@@ -126,6 +146,9 @@ namespace THMS.UI.WinForms.Controls
             ShowSingleFields();
             _accountId = rule.AccountId;
             SelectAccount(cmbAccount, rule.AccountId);
+            if (_sleeve is not null)
+                _sleeve.SelectedIndex = rule.MortgageSleeve == MortgageSleeve.Escrow ? 1 : 0;
+            UpdateSleeveChoice();
             txtDescription.Text = rule.Description ?? "";
             numAmount.Value = ClampAmount(rule.Amount);
             _categoryId = rule.CategoryId;
@@ -216,6 +239,7 @@ namespace THMS.UI.WinForms.Controls
                 _cmbTargetCategory.Visible = false;
             ShiftForTargetCategory(shown: false);
             btnEditSplits.Enabled = true;
+            UpdateSleeveChoice();
         }
 
         private void ShowTransferFields()
@@ -227,6 +251,10 @@ namespace THMS.UI.WinForms.Controls
             lblCategory.Text = "From category:";
             _lblTargetCategory!.Visible = true;
             _cmbTargetCategory!.Visible = true;
+            if (_sleeveLabel is not null)
+                _sleeveLabel.Visible = false;
+            if (_sleeve is not null)
+                _sleeve.Visible = false;
             ShiftForTargetCategory(shown: true);
             btnEditSplits.Enabled = true;
         }
@@ -445,7 +473,21 @@ namespace THMS.UI.WinForms.Controls
             };
             ApplyRememberedCategory(single);
             single.Splits = _pendingSplits.Select(s => s.Clone()).ToList();
+            single.MortgageSleeve = account is MortgageAccount && single.Splits.Count == 0 && _sleeve?.SelectedIndex == 1
+                ? MortgageSleeve.Escrow
+                : account is MortgageAccount && single.Splits.Count == 0
+                    ? MortgageSleeve.Loan
+                    : MortgageSleeve.None;
             return true;
+        }
+
+        private void UpdateSleeveChoice()
+        {
+            var mortgage = SelectedAccount(cmbAccount) is MortgageAccount && cmbAccount.Visible;
+            if (_sleeveLabel is not null)
+                _sleeveLabel.Visible = mortgage;
+            if (_sleeve is not null)
+                _sleeve.Visible = mortgage;
         }
 
         private void OnEditSplits(object? sender, EventArgs e) =>

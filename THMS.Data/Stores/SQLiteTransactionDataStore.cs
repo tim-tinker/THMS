@@ -129,8 +129,32 @@ namespace THMS.Data.Stores.SQLite
                     UNION ALL
                     SELECT Id, AccountId, Date FROM PostedTransferTransactions
                 ) p ON p.Id = s.ParentTransactionId
-                WHERE s.Type = 'Transfer'
-                  AND s.TransferAccountId = @AccountId
+                WHERE s.Type != 'Escrow'
+                  AND COALESCE(s.ToAccountId, s.TransferAccountId) = @AccountId
+                  AND p.AccountId != @AccountId
+                  AND (@Before IS NULL OR p.Date < @Before)
+                  AND (@After IS NULL OR p.Date > @After);";
+            cmd.Parameters.AddWithValue("@AccountId", accountId.ToString());
+            cmd.Parameters.AddWithValue("@Before", beforeExclusive is DateTime before ? before : DBNull.Value);
+            cmd.Parameters.AddWithValue("@After", afterExclusive is DateTime after ? after : DBNull.Value);
+            var value = cmd.ExecuteScalar();
+            return value is null or DBNull ? 0 : Convert.ToDecimal(value);
+        }
+
+        public decimal SumIncomingEscrowSplitAmounts(Guid accountId, DateTime? beforeExclusive = null, DateTime? afterExclusive = null)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                SELECT COALESCE(SUM(-s.Amount), 0)
+                FROM SplitTransactionRows s
+                INNER JOIN (
+                    SELECT Id, AccountId, Date FROM PostedTransactions
+                    UNION ALL
+                    SELECT Id, AccountId, Date FROM PostedTransferTransactions
+                ) p ON p.Id = s.ParentTransactionId
+                WHERE s.Type = 'Escrow'
+                  AND COALESCE(s.ToAccountId, s.TransferAccountId) = @AccountId
                   AND p.AccountId != @AccountId
                   AND (@Before IS NULL OR p.Date < @Before)
                   AND (@After IS NULL OR p.Date > @After);";

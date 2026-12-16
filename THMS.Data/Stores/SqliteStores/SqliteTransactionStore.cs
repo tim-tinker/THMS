@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using THMS.Data.Stores.SqlTables;
+using THMS.Domain.Finance.Accounts;
 using THMS.Domain.Finance.Planning;
 using THMS.Domain.Finance.Transactions;
 
@@ -38,6 +39,90 @@ namespace THMS.Data.Stores.SqliteStores
             _reconciliations.InitializeSchema(conn);
             _categories.MigrateLegacyCategoryStrings(conn);
             MigratePaymentIntentsToExpected(conn);
+            RecategorizeAccountTransfers(conn);
+        }
+
+        private void RecategorizeAccountTransfers(SqliteConnection conn)
+        {
+            var transfer = _categories.GetAll(conn, includeInactive: true)
+                .Where(category => category.IsActive
+                    && string.Equals(category.Name.Trim(), DefaultExpenseCategories.Transfer, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(category => category.Role == CategoryRole.Transfer)
+                .FirstOrDefault();
+            if (transfer is null)
+                return;
+
+            var paymentId = DefaultExpenseCategories.PaymentId.ToString();
+            var transferId = transfer.Id.ToString();
+            var escrowIds = new List<string>();
+            var counterpartIds = new List<string>();
+            using (var select = conn.CreateCommand())
+            {
+                select.CommandText = @"
+                    SELECT Id, RelatedPostedTransactionId
+                    FROM PostedTransferTransactions
+                    WHERE MortgageSleeve = @Escrow
+                      AND (CategoryId = @PaymentId OR Category = @Payment);";
+                select.Parameters.AddWithValue("@Escrow", (int)MortgageSleeve.Escrow);
+                select.Parameters.AddWithValue("@PaymentId", paymentId);
+                select.Parameters.AddWithValue("@Payment", DefaultExpenseCategories.Payment);
+                using var reader = select.ExecuteReader();
+                while (reader.Read())
+                {
+                    escrowIds.Add(reader.GetString(0));
+                    if (!reader.IsDBNull(1) && !string.IsNullOrWhiteSpace(reader.GetString(1)))
+                        counterpartIds.Add(reader.GetString(1));
+                }
+            }
+
+            RetargetPostedTransferCategory(conn, escrowIds.Concat(counterpartIds), transferId, transfer.Name, paymentId);
+
+            using var future = conn.CreateCommand();
+            future.CommandText = @"
+                UPDATE FutureTransferTransactions
+                SET Category = @Name,
+                    CategoryId = @Id,
+                    TargetCategory = CASE
+                        WHEN TargetCategoryId = @PaymentId OR TargetCategory = @Payment THEN @Name
+                        ELSE TargetCategory
+                    END,
+                    TargetCategoryId = CASE
+                        WHEN TargetCategoryId = @PaymentId OR TargetCategory = @Payment THEN @Id
+                        ELSE TargetCategoryId
+                    END
+                WHERE Origin = @Manual
+                  AND IFNULL(IsPlannedPayment, 0) = 0
+                  AND (CategoryId = @PaymentId OR Category = @Payment);";
+            future.Parameters.AddWithValue("@Name", transfer.Name);
+            future.Parameters.AddWithValue("@Id", transferId);
+            future.Parameters.AddWithValue("@PaymentId", paymentId);
+            future.Parameters.AddWithValue("@Payment", DefaultExpenseCategories.Payment);
+            future.Parameters.AddWithValue("@Manual", (int)ExpectedOrigin.Manual);
+            future.ExecuteNonQuery();
+        }
+
+        private static void RetargetPostedTransferCategory(
+            SqliteConnection conn,
+            IEnumerable<string> ids,
+            string transferId,
+            string transferName,
+            string paymentId)
+        {
+            foreach (var id in ids.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                using var update = conn.CreateCommand();
+                update.CommandText = @"
+                    UPDATE PostedTransferTransactions
+                    SET Category = @Name, CategoryId = @TransferId
+                    WHERE Id = @Id
+                      AND (CategoryId = @PaymentId OR Category = @Payment);";
+                update.Parameters.AddWithValue("@Name", transferName);
+                update.Parameters.AddWithValue("@TransferId", transferId);
+                update.Parameters.AddWithValue("@Id", id);
+                update.Parameters.AddWithValue("@PaymentId", paymentId);
+                update.Parameters.AddWithValue("@Payment", DefaultExpenseCategories.Payment);
+                update.ExecuteNonQuery();
+            }
         }
 
         private void MigratePaymentIntentsToExpected(SqliteConnection conn)

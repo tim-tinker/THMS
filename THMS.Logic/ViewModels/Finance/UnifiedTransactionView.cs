@@ -29,6 +29,9 @@
         public string RecommendedMatch { get; set; } = "";
 
         public decimal? ForecastBalance { get; set; }
+        public decimal? LoanAmount { get; set; }
+        public decimal? EscrowAmount { get; set; }
+        public decimal? PositionAmount { get; set; }
 
         public Guid ParentTransactionId { get; set; }
         public Guid? SplitRowId { get; set; }

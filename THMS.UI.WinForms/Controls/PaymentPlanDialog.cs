@@ -14,6 +14,7 @@ namespace THMS.UI.WinForms.Controls
         private readonly NumericUpDown _amount = new();
         private readonly DateTimePicker _next = new();
         private readonly DateTimePicker _end = new();
+        private readonly ComboBox _category = new();
         private readonly Label _requiredTotal = new() { TextAlign = ContentAlignment.MiddleLeft };
         private readonly BindingList<PlanPromoRow> _rows = [];
         private readonly IReadOnlyList<PromotionalBalance> _promotions;
@@ -29,6 +30,7 @@ namespace THMS.UI.WinForms.Controls
         public RecurrenceFrequency Frequency { get; private set; }
         public DateTime NextDate { get; private set; }
         public DateTime EndDate { get; private set; }
+        public Guid CategoryId { get; private set; }
 
         public PaymentPlanDialog(
             Account destination,
@@ -36,7 +38,9 @@ namespace THMS.UI.WinForms.Controls
             decimal? statementBalance,
             IReadOnlyList<PromotionalBalance> promotions,
             DateTime? asOf,
-            RecurringTransferRule? existing)
+            RecurringTransferRule? existing,
+            IReadOnlyList<ExpenseCategory>? categories = null,
+            Guid? categoryId = null)
         {
             ArgumentNullException.ThrowIfNull(destination);
             ArgumentNullException.ThrowIfNull(banks);
@@ -93,6 +97,11 @@ namespace THMS.UI.WinForms.Controls
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
             AddRow(layout, "From account", _from);
+            CategoryTreeUi.BindAssignableCategories(
+                _category,
+                categories ?? [],
+                categoryId ?? existing?.CategoryId);
+            AddRow(layout, "Category", _category);
             AddRow(layout, "To account", new Label
             {
                 Text = destination.Name,
@@ -195,11 +204,18 @@ namespace THMS.UI.WinForms.Controls
                 return;
             }
 
+            if (_category.SelectedItem is not CategoryListItem { CategoryId: Guid categoryId })
+            {
+                MessageBox.Show(this, "Select a category.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
             FundingAccountId = funding.Id;
             Amount = _amount.Value;
             Frequency = SelectedFrequency();
             NextDate = _next.Value.Date;
             EndDate = _end.Value.Date;
+            CategoryId = categoryId;
             DialogResult = DialogResult.OK;
             Close();
         }

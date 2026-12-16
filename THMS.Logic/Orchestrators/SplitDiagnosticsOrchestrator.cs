@@ -65,12 +65,14 @@ namespace THMS.Logic.Orchestrators.Finance
 
             foreach (var split in splits)
             {
-                if (split.Type == SplitType.Transfer)
+                if (split.Type is SplitType.Transfer or SplitType.Escrow)
                 {
-                    if (split.TransferAccountId is not Guid accountId || accountId == Guid.Empty)
-                        findings.Add($"Transfer split missing destination: {label}");
+                    var destination = SplitTransactionMath.DestinationAccountId(split);
+                    var kind = split.Type == SplitType.Escrow ? "Escrow" : "Transfer";
+                    if (destination is not Guid accountId)
+                        findings.Add($"{kind} split missing destination: {label}");
                     else if (!accountIds.Contains(accountId))
-                        findings.Add($"Transfer split destination missing: {label}");
+                        findings.Add($"{kind} split destination missing: {label}");
                     continue;
                 }
 

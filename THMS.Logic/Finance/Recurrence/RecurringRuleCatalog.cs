@@ -71,10 +71,8 @@ namespace THMS.Logic.Finance.Recurrence
             var names = new List<string>();
             foreach (var split in rule.Splits)
             {
-                if (split.Type != SplitType.Transfer)
-                    continue;
-                var id = split.ToAccountId ?? split.TransferAccountId;
-                if (id is not Guid accountId || accountId == Guid.Empty || accountId == rule.AccountId)
+                if (SplitTransactionMath.DestinationAccountId(split) is not Guid accountId
+                    || accountId == rule.AccountId)
                     continue;
                 var name = Name(accountNames, accountId);
                 if (name.Length > 0 && !names.Contains(name, StringComparer.OrdinalIgnoreCase))

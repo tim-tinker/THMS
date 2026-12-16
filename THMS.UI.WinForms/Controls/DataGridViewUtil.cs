@@ -30,7 +30,8 @@ namespace THMS.UI.WinForms.Controls
             "AmountDue", "AmountText", "StatementBalance", "EscrowBalance", "InterestPaid",
             "CreditLimit", "BankCreditAvailable", "Cost", "FuelCost", "CostPerMile", "SessionCost",
             "InitialAmount", "CurrentBalance", "RequiredAmount", "SelectedAmount", "Recommended",
-            "Remaining", "Starting", "BudgetAmount", "Actual", "ForecastBalance", "Balance", "Available"
+            "Remaining", "Starting", "BudgetAmount", "Actual", "ForecastBalance", "Balance", "Available",
+            "EscrowAmount", "LoanAmount", "PositionAmount"
         };
 
         public static void EnableDoubleBuffering(DataGridView grid)

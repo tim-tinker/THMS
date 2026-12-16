@@ -3,6 +3,7 @@ using THMS.Domain.Finance.Accounts;
 using THMS.Domain.Finance.Transactions;
 using THMS.Logic.Finance.Aggregation;
 using THMS.Logic.Finance.Budget;
+using THMS.Logic.Finance.Transactions;
 using THMS.Logic.Finance.Categories;
 using THMS.Logic.ViewModels.Finance;
 
@@ -208,6 +209,74 @@ namespace THMS.Tests.Logic
             var slice = snapshot.CategorySlices.Single(s => s.CategoryId == mortgageCategory);
             Assert.That(slice.Amount, Is.EqualTo(1800m));
             Assert.That(rows.Where(row => row.CategoryId == mortgageCategory).Sum(row => row.Spending), Is.EqualTo(slice.Amount));
+        }
+
+        [Test]
+        public void CashFlow_CountsMortgageLoanAsSpending_EscrowAsSetAside_AndTaxWhenItLeavesEscrow()
+        {
+            var mortgageCategory = Guid.NewGuid();
+            var taxCategory = Guid.NewGuid();
+            var categories = new List<ExpenseCategory>
+            {
+                new() { Id = mortgageCategory, Name = "Mortgage", Role = CategoryRole.Expense },
+                new() { Id = taxCategory, Name = "Property Tax", Role = CategoryRole.Expense }
+            };
+            var bankId = Guid.NewGuid();
+            var loanId = Guid.NewGuid();
+            var accounts = new Dictionary<Guid, Account>
+            {
+                [bankId] = new BankAccount { Id = bankId, Name = "Checking" },
+                [loanId] = new MortgageAccount { Id = loanId, Name = "House" }
+            };
+            var posted = new List<PostedTransaction>
+            {
+                new()
+                {
+                    AccountId = bankId,
+                    Date = new DateTime(2026, 9, 2),
+                    Amount = -2000m,
+                    Splits =
+                    [
+                        new SplitTransactionRow
+                        {
+                            Amount = -1500m,
+                            Type = SplitType.Principal,
+                            CategoryId = mortgageCategory,
+                            Category = "Mortgage"
+                        },
+                        new SplitTransactionRow
+                        {
+                            Amount = -500m,
+                            Type = SplitType.Escrow,
+                            Category = MortgagePayment.EscrowCategory
+                        }
+                    ]
+                },
+                new()
+                {
+                    AccountId = loanId,
+                    Date = new DateTime(2026, 9, 3),
+                    Amount = -80m,
+                    MortgageSleeve = MortgageSleeve.Loan,
+                    CategoryId = mortgageCategory,
+                    Category = "Mortgage"
+                },
+                new()
+                {
+                    AccountId = loanId,
+                    Date = new DateTime(2026, 9, 15),
+                    Amount = -400m,
+                    MortgageSleeve = MortgageSleeve.Escrow,
+                    CategoryId = taxCategory,
+                    Category = "Property Tax"
+                }
+            };
+
+            var lines = CategoryCashFlow.Read(posted, [], categories, accounts);
+            Assert.That(lines.Sum(line => line.Spending), Is.EqualTo(1900m));
+            Assert.That(lines.Sum(line => line.SetAside), Is.EqualTo(500m));
+            Assert.That(lines.Where(line => line.CategoryName == "Property Tax").Sum(line => line.Spending), Is.EqualTo(400m));
+            Assert.That(lines.Where(line => line.CategoryName == MortgagePayment.EscrowCategory).Sum(line => line.SetAside), Is.EqualTo(500m));
         }
 
         [Test]

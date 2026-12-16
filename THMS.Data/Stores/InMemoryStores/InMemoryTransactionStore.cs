@@ -57,6 +57,25 @@ namespace THMS.Data.Stores.InMemoryStores
         public decimal SumPostedAfter(Guid accountId, DateTime after) =>
             _posted.Where(t => t.AccountId == accountId && t.Date > after).Sum(t => t.Amount);
 
+        public decimal SumIncomingEscrowSplitAmounts(Guid accountId, DateTime? beforeExclusive, DateTime? afterExclusive)
+        {
+            decimal sum = 0;
+            foreach (var transaction in _posted.Concat<PostedTransaction>(_postedTransfers))
+            {
+                if (transaction.AccountId == accountId)
+                    continue;
+                if (beforeExclusive is DateTime before && transaction.Date >= before)
+                    continue;
+                if (afterExclusive is DateTime after && transaction.Date <= after)
+                    continue;
+                sum += transaction.Splits
+                    .Where(split => SplitTransactionMath.AffectsEscrowBalance(split, accountId))
+                    .Sum(SplitTransactionMath.CounterpartAmount);
+            }
+
+            return sum;
+        }
+
         public decimal SumIncomingTransferSplitAmounts(Guid accountId, DateTime? beforeExclusive, DateTime? afterExclusive)
         {
             decimal sum = 0;
@@ -69,7 +88,7 @@ namespace THMS.Data.Stores.InMemoryStores
                 if (afterExclusive is DateTime after && transaction.Date <= after)
                     continue;
                 sum += transaction.Splits
-                    .Where(split => SplitTransactionMath.IsTransferTo(split, accountId))
+                    .Where(split => SplitTransactionMath.AffectsOwedBalance(split, accountId))
                     .Sum(SplitTransactionMath.CounterpartAmount);
             }
 
@@ -634,11 +653,16 @@ namespace THMS.Data.Stores.InMemoryStores
 
         public void EnsureDefaultCategories()
         {
+            var namedTransfer = FindNamedTransfer();
             foreach (var category in DefaultExpenseCategories.All)
             {
                 if (_retiredDefaults.Contains(category.Id))
                     continue;
                 if (_categories.Any(c => c.Id == category.Id))
+                    continue;
+                if (category.Id == DefaultExpenseCategories.TransferId
+                    && namedTransfer is not null
+                    && namedTransfer.Id != category.Id)
                     continue;
                 _categories.Add(new ExpenseCategory
                 {
@@ -646,10 +670,27 @@ namespace THMS.Data.Stores.InMemoryStores
                     Name = category.Name,
                     ParentCategoryId = category.ParentCategoryId,
                     IsActive = true,
-                    DisplayOrder = category.DisplayOrder
+                    DisplayOrder = category.DisplayOrder,
+                    Role = category.Role
                 });
             }
+
+            namedTransfer = FindNamedTransfer();
+            if (namedTransfer is { Role: null })
+            {
+                namedTransfer.Role = CategoryRole.Transfer;
+                Update(_categories, namedTransfer);
+            }
         }
+
+        private ExpenseCategory? FindNamedTransfer() =>
+            _categories
+                .Where(category => string.Equals(
+                    category.Name.Trim(),
+                    DefaultExpenseCategories.Transfer,
+                    StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(category => category.IsActive)
+                .FirstOrDefault();
 
         public void UpsertAssignment(string normalizedDescription, Guid categoryId)
         {

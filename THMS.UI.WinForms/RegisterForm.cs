@@ -1045,7 +1045,8 @@ namespace THMS.UI.WinForms
                 .Where(view => view.Date.Date >= start && view.Date.Date <= end)
                 .ToList();
             var validation = StatementBalanceValidation.Build(account, statement, previous, transactions);
-            using var dialog = new StatementValidationDialog(account.Name, validation);
+            var escrow = StatementBalanceValidation.BuildEscrow(account, statement, previous, transactions);
+            using var dialog = new StatementValidationDialog(account.Name, validation, escrow);
             dialog.ShowDialog(this);
         }
 

@@ -1,6 +1,7 @@
 using THMS.Domain.Finance.Accounts;
 using THMS.Domain.Finance.Transactions;
 using THMS.Logic.Finance.Categories;
+using THMS.Logic.Finance.Transactions;
 
 namespace THMS.Logic.Finance.Budget
 {
@@ -65,10 +66,29 @@ namespace THMS.Logic.Finance.Budget
             Account? account = null;
             accounts?.TryGetValue(transaction.AccountId, out account);
             var accountName = account?.Name ?? "";
+            var sleeve = transaction is BaseSingleAccountTransaction single
+                ? single.MortgageSleeve
+                : MortgageSleeve.None;
             if (transaction.HasSplits)
             {
                 foreach (var split in transaction.Splits)
                 {
+                    if (split.Type == SplitType.Escrow)
+                    {
+                        lines.Add(Contribute(
+                            split.Amount,
+                            split.CategoryId,
+                            split.Category,
+                            transaction,
+                            account,
+                            accountName,
+                            roles,
+                            names,
+                            escrowFunding: true,
+                            sleeve));
+                        continue;
+                    }
+
                     if (!Counts(split.Type))
                         continue;
                     lines.Add(Contribute(
@@ -79,7 +99,9 @@ namespace THMS.Logic.Finance.Budget
                         account,
                         accountName,
                         roles,
-                        names));
+                        names,
+                        escrowFunding: false,
+                        sleeve));
                 }
 
                 return;
@@ -93,7 +115,9 @@ namespace THMS.Logic.Finance.Budget
                 account,
                 accountName,
                 roles,
-                names));
+                names,
+                escrowFunding: false,
+                sleeve));
         }
 
         private static bool Counts(SplitType type) =>
@@ -107,19 +131,39 @@ namespace THMS.Logic.Finance.Budget
             Account? account,
             string accountName,
             IReadOnlyDictionary<Guid, CategoryRole> roles,
-            IReadOnlyDictionary<Guid, string> names)
+            IReadOnlyDictionary<Guid, string> names,
+            bool escrowFunding,
+            MortgageSleeve sleeve)
         {
             var id = categoryId is Guid value && value != Guid.Empty
                 ? value
                 : DefaultExpenseCategories.UncategorizedId;
             var role = CategoryRoleResolver.Resolve(id, roles);
-            var name = names.TryGetValue(id, out var known)
-                ? known
-                : string.IsNullOrWhiteSpace(categoryName) ? DefaultExpenseCategories.Uncategorized : categoryName;
+            var name = escrowFunding && !string.IsNullOrWhiteSpace(categoryName)
+                ? categoryName
+                : names.TryGetValue(id, out var known)
+                    ? known
+                    : string.IsNullOrWhiteSpace(categoryName) ? DefaultExpenseCategories.Uncategorized : categoryName;
             decimal spending = 0;
             decimal income = 0;
             decimal setAside = 0;
-            if (amount != 0 && !IsBalanceSheetLiability(account))
+            if (escrowFunding && amount != 0 && account is not MortgageAccount)
+            {
+                setAside = -amount;
+            }
+            else if (account is MortgageAccount && sleeve == MortgageSleeve.Escrow && amount != 0)
+            {
+                switch (role)
+                {
+                    case CategoryRole.Income:
+                        income = amount;
+                        break;
+                    case CategoryRole.Expense:
+                        spending = -amount;
+                        break;
+                }
+            }
+            else if (amount != 0 && !IsBalanceSheetLiability(account))
             {
                 switch (role)
                 {

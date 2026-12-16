@@ -1,6 +1,13 @@
 using THMS.Data.Stores;
+using THMS.Domain.Finance.Accounts;
+using THMS.Domain.Finance.Planning;
 using THMS.Domain.Finance.Transactions;
+using THMS.Logic.Finance.Model;
+using THMS.Logic.Finance.Planning;
+using THMS.Logic.Orchestrators;
 using THMS.Logic.Orchestrators.Finance;
+using THMS.Logic.ViewModels.Finance;
+using THMS.UI.WinForms.Controls;
 
 namespace THMS.Tests.Logic
 {
@@ -71,8 +78,97 @@ namespace THMS.Tests.Logic
             Assert.That(transfer.ToAccountId, Is.EqualTo(to));
             Assert.That(transfer.Amount, Is.EqualTo(200m));
             Assert.That(transfer.IsUserCreated, Is.True);
-            Assert.That(transfer.CategoryId, Is.EqualTo(DefaultExpenseCategories.PaymentId));
+            Assert.That(transfer.Category, Is.EqualTo(DefaultExpenseCategories.Transfer));
+            Assert.That(transfer.CategoryId, Is.Not.EqualTo(DefaultExpenseCategories.PaymentId));
             Assert.That(store.GetFutureTransferTransactions(from).Single().Id, Is.EqualTo(transfer.Id));
+        }
+
+        [Test]
+        public void AddEscrowTransfer_UsesTheChosenCategoryOnBothSides()
+        {
+            var store = new InMemoryTransactionDataStore();
+            var activity = new AccountActivityOrchestrator(store, store);
+            var mortgageId = Guid.NewGuid();
+            var taxId = Guid.NewGuid();
+
+            var outgoing = activity.AddEscrowTransfer(
+                mortgageId,
+                taxId,
+                new DateTime(2026, 12, 15),
+                7689.02m,
+                "County tax",
+                DefaultExpenseCategories.UncategorizedId);
+
+            Assert.That(outgoing.CategoryId, Is.EqualTo(DefaultExpenseCategories.UncategorizedId));
+            Assert.That(outgoing.Category, Is.EqualTo(DefaultExpenseCategories.Uncategorized));
+            Assert.That(store.GetPostedTransferTransaction(outgoing.RelatedPostedTransactionId)!.CategoryId,
+                Is.EqualTo(DefaultExpenseCategories.UncategorizedId));
+            Assert.That(
+                AccountCounterpartyDialog.DefaultCategoryId(new UntrackedAccount { Type = AccountType.Tax }),
+                Is.EqualTo(DefaultExpenseCategories.UncategorizedId));
+            Assert.That(
+                AccountCounterpartyDialog.DefaultCategoryId(new BankAccount { Type = AccountType.Checking }),
+                Is.EqualTo(DefaultExpenseCategories.TransferId));
+        }
+
+        [Test]
+        public void AddEscrowTransfer_MovesEscrowToTheOtherAccountAndLeavesTheLoanAlone()
+        {
+            var store = new InMemoryTransactionDataStore();
+            var activity = new AccountActivityOrchestrator(store, store);
+            var txs = new TransactionOrchestrator(store);
+            var mortgageId = Guid.NewGuid();
+            var checkingId = Guid.NewGuid();
+            var when = new DateTime(2026, 2, 2);
+
+            var outgoing = activity.AddEscrowTransfer(mortgageId, checkingId, when, 250m, "Escrow to checking");
+
+            Assert.That(outgoing.MortgageSleeve, Is.EqualTo(MortgageSleeve.Escrow));
+            Assert.That(outgoing.Amount, Is.EqualTo(-250m));
+            Assert.That(outgoing.Category, Is.EqualTo(DefaultExpenseCategories.Transfer));
+            Assert.That(store.GetPostedTransferTransaction(outgoing.RelatedPostedTransactionId)!.Category,
+                Is.EqualTo(DefaultExpenseCategories.Transfer));
+            Assert.That(store.GetPostedTransferTransaction(outgoing.RelatedPostedTransactionId)!.Amount, Is.EqualTo(250m));
+            Assert.That(store.GetPostedTransferTransaction(outgoing.RelatedPostedTransactionId)!.MortgageSleeve, Is.EqualTo(MortgageSleeve.None));
+            Assert.That(txs.SumLoanActivity(mortgageId, null), Is.EqualTo(0m));
+            Assert.That(txs.SumEscrowActivity(mortgageId, null), Is.EqualTo(-250m));
+            Assert.That(txs.ComputePostedBalance(checkingId, 0), Is.EqualTo(250m));
+
+            var mortgage = new MortgageAccount { Id = mortgageId, Principal = -48000m, EscrowBalance = 800m };
+            var previous = new MortgageStatement
+            {
+                AccountId = mortgageId,
+                StatementDate = new DateTime(2026, 1, 5),
+                StatementBalance = -48000m,
+                EscrowBalance = 800m
+            };
+            var statement = new MortgageStatement
+            {
+                AccountId = mortgageId,
+                StatementDate = new DateTime(2026, 2, 3),
+                StatementBalance = -48000m,
+                EscrowBalance = 550m
+            };
+            var views = UnifiedTransactionViewBuilder.Build(
+                store.GetPostedTransactions(mortgageId),
+                store.GetPostedTransferTransactions(mortgageId),
+                forAccountId: mortgageId);
+            Assert.That(views.Single().LoanAmount, Is.Null);
+            Assert.That(views.Single().EscrowAmount, Is.EqualTo(-250m));
+
+            var loan = StatementBalanceValidation.Build(mortgage, statement, previous, views);
+            var escrow = StatementBalanceValidation.BuildEscrow(mortgage, statement, previous, views);
+            Assert.That(loan.Rows, Is.Empty);
+            Assert.That(loan.Difference, Is.EqualTo(0m));
+            Assert.That(escrow!.Rows.Single().Amount, Is.EqualTo(-250m));
+            Assert.That(escrow.EndingBalance, Is.EqualTo(550m));
+            Assert.That(escrow.Difference, Is.EqualTo(0m));
+            Assert.That(
+                MortgageAccountBalances.AmountOwed(mortgage, [statement], after => txs.SumLoanActivity(mortgageId, after)),
+                Is.EqualTo(-48000m));
+            Assert.That(
+                MortgageAccountBalances.EscrowAvailable(mortgage, [statement], after => txs.SumEscrowActivity(mortgageId, after)),
+                Is.EqualTo(550m));
         }
 
         [Test]
@@ -147,6 +243,45 @@ namespace THMS.Tests.Logic
             Assert.That(saved.Description, Is.EqualTo("Dated"));
             Assert.That(saved.Amount, Is.EqualTo(-2.50m));
             Assert.That(saved.HasSplits, Is.True);
+        }
+
+        [Test]
+        public void UpdateLedgerEntry_PreserveSplits_ChangesAmountWhileSplitsStay()
+        {
+            var store = new InMemoryTransactionDataStore();
+            var orchestrator = new AccountActivityOrchestrator(store, store);
+            var posted = orchestrator.AddPosted(
+                Guid.NewGuid(),
+                new DateTime(2026, 10, 11),
+                -2.50m,
+                "Allowance",
+                DefaultExpenseCategories.UncategorizedId);
+            store.SaveSplits(posted.Id,
+            [
+                new SplitTransactionRow
+                {
+                    Id = Guid.NewGuid(),
+                    ParentTransactionId = posted.Id,
+                    Amount = -2.50m,
+                    Type = SplitType.Expense,
+                    CategoryId = DefaultExpenseCategories.UncategorizedId
+                }
+            ]);
+
+            orchestrator.UpdateLedgerEntry(
+                posted.Id,
+                new DateTime(2026, 10, 2),
+                -3m,
+                "Corrected",
+                posted.CategoryId,
+                preserveSplits: true);
+
+            var saved = store.GetPostedTransaction(posted.Id);
+            Assert.That(saved!.Date, Is.EqualTo(new DateTime(2026, 10, 2)));
+            Assert.That(saved.Amount, Is.EqualTo(-3m));
+            Assert.That(saved.Description, Is.EqualTo("Corrected"));
+            Assert.That(saved.HasSplits, Is.True);
+            Assert.That(saved.Splits[0].Amount, Is.EqualTo(-2.50m));
         }
 
         [Test]

@@ -1,5 +1,7 @@
-﻿using THMS.Domain.Finance.Transactions;
+﻿using THMS.Domain.Finance.Accounts;
+using THMS.Domain.Finance.Transactions;
 using THMS.Logic.Finance.Categories;
+using THMS.Logic.Finance.Transactions;
 
 namespace THMS.Logic.ViewModels.Finance
 {
@@ -136,7 +138,7 @@ namespace THMS.Logic.ViewModels.Finance
         {
             var occurrenceAmount = amount ?? transaction.Amount;
             var summarizeSplits = transaction.HasSplits && Math.Abs(occurrenceAmount) == Math.Abs(transaction.Amount);
-            return new UnifiedTransactionView
+            var view = new UnifiedTransactionView
             {
                 Id = occurrenceId ?? transaction.Id,
                 ParentTransactionId = transaction.Id,
@@ -150,6 +152,24 @@ namespace THMS.Logic.ViewModels.Finance
                 Status = status ?? "",
                 ForecastBalance = null
             };
+            ApplyMortgageSleeve(view, transaction, occurrenceAmount);
+            return view;
+        }
+
+        private static void ApplyMortgageSleeve(
+            UnifiedTransactionView view,
+            BaseTransaction transaction,
+            decimal amount)
+        {
+            if (transaction is not BaseSingleAccountTransaction single)
+                return;
+            if (single.MortgageSleeve == MortgageSleeve.Escrow)
+            {
+                view.EscrowAmount = amount;
+                return;
+            }
+
+            view.LoanAmount = amount;
         }
 
         public static UnifiedTransactionView ForRuleOccurrence(
@@ -206,12 +226,14 @@ namespace THMS.Logic.ViewModels.Finance
                 Id = occurrenceId ?? split.Id,
                 ParentTransactionId = parent.Id,
                 SplitRowId = split.Id,
-                SplitKind = nameof(SplitType.Transfer),
+                SplitKind = split.Type.ToString(),
                 AccountId = accountId,
                 Date = date ?? parent.Date,
                 Description = parent.Description ?? "",
                 Amount = SplitTransactionMath.CounterpartAmount(split),
-                Category = string.IsNullOrWhiteSpace(split.Category) ? "Transfer" : split.Category,
+                Category = split.Type == SplitType.Transfer && string.IsNullOrWhiteSpace(split.Category)
+                    ? "Transfer"
+                    : split.Category,
                 CategoryId = split.CategoryId,
                 Type = type,
                 ForecastBalance = null
@@ -296,28 +318,88 @@ namespace THMS.Logic.ViewModels.Finance
             AddTransferSplitRows(list, transaction, transferType, forAccountId: null);
         }
 
-        private static void AddTransferSplitRows(
+        public static void AddDestinationSplitRows(
             List<UnifiedTransactionView> list,
             BaseTransaction parent,
             string type,
             Guid? forAccountId,
-            DateTime? date = null)
+            DateTime? date = null,
+            bool uniqueIds = false)
         {
             if (!parent.HasSplits)
                 return;
 
             Guid? parentAccountId = parent is BaseSingleAccountTransaction single ? single.AccountId : null;
+            var groups = new Dictionary<Guid, List<SplitTransactionRow>>();
             foreach (var split in parent.Splits)
             {
-                if (split.Type != SplitType.Transfer || split.TransferAccountId is not Guid dest || dest == Guid.Empty)
+                if (SplitTransactionMath.DestinationAccountId(split) is not Guid dest)
                     continue;
                 if (parentAccountId == dest)
                     continue;
                 if (forAccountId is Guid accountId && dest != accountId)
                     continue;
+                if (!groups.TryGetValue(dest, out var rows))
+                {
+                    rows = [];
+                    groups[dest] = rows;
+                }
 
-                list.Add(ForTransferSplit(parent, split, dest, type, date));
+                rows.Add(split);
+            }
+
+            foreach (var (dest, rows) in groups)
+            {
+                if (rows.Any(split => split.Type is SplitType.Principal or SplitType.Escrow))
+                {
+                    list.Add(ForMortgagePayment(parent, rows, dest, type, date, uniqueIds ? Guid.NewGuid() : null));
+                    continue;
+                }
+
+                foreach (var split in rows)
+                    list.Add(ForTransferSplit(parent, split, dest, type, date, uniqueIds ? Guid.NewGuid() : null));
             }
         }
+
+        public static UnifiedTransactionView ForMortgagePayment(
+            BaseTransaction parent,
+            IReadOnlyList<SplitTransactionRow> splits,
+            Guid accountId,
+            string type,
+            DateTime? date = null,
+            Guid? occurrenceId = null)
+        {
+            var principal = splits
+                .Where(split => split.Type == SplitType.Principal)
+                .Sum(SplitTransactionMath.CounterpartAmount);
+            var escrow = splits
+                .Where(split => split.Type == SplitType.Escrow)
+                .Sum(SplitTransactionMath.CounterpartAmount);
+            var anchor = splits.FirstOrDefault(split => split.Type == SplitType.Principal) ?? splits[0];
+            return new UnifiedTransactionView
+            {
+                Id = occurrenceId ?? anchor.Id,
+                ParentTransactionId = parent.Id,
+                SplitRowId = anchor.Id,
+                SplitKind = MortgagePayment.RowLabel,
+                AccountId = accountId,
+                Date = date ?? parent.Date,
+                Description = parent.Description ?? "",
+                Amount = principal,
+                LoanAmount = principal,
+                EscrowAmount = escrow,
+                Category = MortgagePayment.RowLabel,
+                Type = type,
+                ForecastBalance = null
+            };
+        }
+
+        private static void AddTransferSplitRows(
+            List<UnifiedTransactionView> list,
+            BaseTransaction parent,
+            string type,
+            Guid? forAccountId,
+            DateTime? date = null) =>
+            AddDestinationSplitRows(list, parent, type, forAccountId, date);
     }
 }

@@ -53,7 +53,8 @@ namespace THMS.Logic.ViewModels.Finance
                         break;
 
                     case InvestmentAccount inv:
-                        view.Balance = inv.CashBalance + inv.PositionValue;
+                        view.Balance = inv.CashBalance;
+                        view.EscrowBalance = inv.PositionValue;
                         break;
 
                     case LeaseAccount lease:
@@ -73,6 +74,7 @@ namespace THMS.Logic.ViewModels.Finance
                     case MortgageAccount mortgage:
                         if (live is null && useStoredPosted)
                             view.Balance = PostedBalanceCalculator.ToDisplayBalance(mortgage, mortgage.Principal);
+                        view.EscrowBalance = mortgage.EscrowBalance;
                         view.APR = PositiveRate(mortgage.InterestRate);
                         view.DueDate = LookupNextPayment(acct.Id, nextPaymentByAccount) ?? live?.DueDate;
                         break;

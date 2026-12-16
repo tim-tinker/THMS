@@ -420,7 +420,8 @@ namespace THMS.Tests.Logic
                 new InvestmentAccount { Name = "HSA", CashBalance = 100, PositionValue = 50, TracksPositions = true }
             ]);
             Assert.That(views[0].Balance, Is.EqualTo(5));
-            Assert.That(views[1].Balance, Is.EqualTo(150));
+            Assert.That(views[1].Balance, Is.EqualTo(100));
+            Assert.That(views[1].EscrowBalance, Is.EqualTo(50));
 
             var snapshot = new FinanceDashboardComposer().Compose(
                 DateTime.Today,

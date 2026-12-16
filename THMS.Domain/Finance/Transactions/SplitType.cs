@@ -6,6 +6,7 @@ namespace THMS.Domain.Finance.Transactions
         Income,
         Transfer,
         Principal,
-        Interest
+        Interest,
+        Escrow
     }
 }

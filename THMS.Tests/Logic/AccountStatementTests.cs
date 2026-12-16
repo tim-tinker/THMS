@@ -378,7 +378,8 @@ namespace THMS.Tests.Logic
                     Type = AccountType.Utility,
                     WebsiteUrl = "https://duke.example",
                     AutoPay = true,
-                    AutoPayFromAccountId = checking.Id
+                    AutoPayFromAccountId = checking.Id,
+                    LastPaymentCategoryId = DefaultExpenseCategories.GroceriesId
                 };
                 store.UpsertAccount(checking);
                 store.UpsertAccount(electric);
@@ -391,6 +392,7 @@ namespace THMS.Tests.Logic
                 Assert.That(loaded.WebsiteUrl, Is.EqualTo("https://duke.example"));
                 Assert.That(loaded.AutoPay, Is.True);
                 Assert.That(loaded.AutoPayFromAccountId, Is.EqualTo(checking.Id));
+                Assert.That(loaded.LastPaymentCategoryId, Is.EqualTo(DefaultExpenseCategories.GroceriesId));
                 Assert.That(store.GetAllAccounts().Count(), Is.EqualTo(2));
             }
             finally

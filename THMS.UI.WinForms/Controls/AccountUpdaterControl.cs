@@ -456,8 +456,14 @@ namespace THMS.UI.WinForms.Controls
                     _accountMenu.Items.Add(BalanceTransferMenuItem(account));
                     _accountMenu.Items.Add(MenuItem("Payment plan", (_, _) => OpenPaymentPlan(account, latest)));
                     break;
-                case LeaseAccount or LoanAccount or MortgageAccount:
+                case LeaseAccount or LoanAccount:
                     _accountMenu.Items.Add(MenuItem("Add Transaction", (_, _) => AddBankTransaction(account)));
+                    _accountMenu.Items.Add(PayMenuItem(account, latest));
+                    _accountMenu.Items.Add(MenuItem("Payment plan", (_, _) => OpenPaymentPlan(account, latest)));
+                    break;
+                case MortgageAccount:
+                    _accountMenu.Items.Add(MenuItem("Add Transaction", (_, _) => AddBankTransaction(account)));
+                    _accountMenu.Items.Add(TransferMenuItem(account));
                     _accountMenu.Items.Add(PayMenuItem(account, latest));
                     _accountMenu.Items.Add(MenuItem("Payment plan", (_, _) => OpenPaymentPlan(account, latest)));
                     break;
@@ -540,10 +546,14 @@ namespace THMS.UI.WinForms.Controls
         private void AddCharge(Account account)
         {
             using var dlg = new AccountEntryDialog(
-                "A charge is a negative amount. A refund is positive.",
+                account is MortgageAccount
+                    ? "Interest is a negative amount on the loan. Tax and insurance are a negative amount on escrow."
+                    : "A charge is a negative amount. A refund is positive.",
                 Categories(),
-                defaultDescription: "Charge",
-                accounts: _accountOrchestrator.GetAllAccounts().ToList());
+                defaultDescription: account is MortgageAccount ? "Interest" : "Charge",
+                accounts: _accountOrchestrator.GetAllAccounts().ToList(),
+                chooseMortgageSleeve: account is MortgageAccount,
+                fundingAccountId: account.Id);
             if (dlg.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
             RunActivity(() => SavePosted(account, dlg));
@@ -551,13 +561,17 @@ namespace THMS.UI.WinForms.Controls
 
         private void AddBankTransaction(Account account)
         {
-            var hint = account is LoanAccount or MortgageAccount
+            var hint = account is MortgageAccount
+                ? "Interest is a negative amount on the loan. Tax and insurance are a negative amount on escrow."
+                : account is LoanAccount
                 ? "A charge or interest is a negative amount. A payment is positive."
                 : "Negative amounts leave this account. Positive amounts are deposits. The other party is not a THMS account.";
             using var dlg = new AccountEntryDialog(
                 hint,
                 Categories(),
-                accounts: _accountOrchestrator.GetAllAccounts().ToList());
+                accounts: _accountOrchestrator.GetAllAccounts().ToList(),
+                chooseMortgageSleeve: account is MortgageAccount,
+                fundingAccountId: account.Id);
             if (dlg.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
             RunActivity(() => SavePosted(account, dlg));
@@ -570,13 +584,21 @@ namespace THMS.UI.WinForms.Controls
                 return;
 
             using var dlg = new AccountCounterpartyDialog(
-                "Transfer",
+                account is MortgageAccount ? "Transfer from escrow" : "Transfer",
                 "To account",
-                others);
+                others,
+                categories: Categories());
             if (dlg.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
+            if (account is MortgageAccount)
+            {
+                RunActivity(() => _activityOrchestrator.AddEscrowTransfer(
+                    account.Id, dlg.CounterpartyAccountId, dlg.Date, dlg.Amount, dlg.Description, dlg.CategoryId));
+                return;
+            }
+
             RunActivity(() => _activityOrchestrator.AddTransfer(
-                account.Id, dlg.CounterpartyAccountId, dlg.Date, dlg.Amount, dlg.Description));
+                account.Id, dlg.CounterpartyAccountId, dlg.Date, dlg.Amount, dlg.Description, dlg.CategoryId));
         }
 
         private void BalanceTransfer(Account account)
@@ -620,7 +642,9 @@ namespace THMS.UI.WinForms.Controls
                 PromotionPaymentPlanner.StatementBalanceOf(latest),
                 promotions,
                 latest?.DueDate ?? latest?.StatementDate,
-                existing);
+                existing,
+                _billsOrchestrator.GetCategories(),
+                existing?.CategoryId ?? _billsOrchestrator.LastPaymentCategoryId(account.Id));
             if (dlg.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
 
@@ -636,7 +660,8 @@ namespace THMS.UI.WinForms.Controls
                 dlg.Amount,
                 dlg.Frequency,
                 dlg.NextDate,
-                dlg.EndDate));
+                dlg.EndDate,
+                dlg.CategoryId));
         }
 
         private void PayAccount(Account account, AccountStatement? latest)
@@ -660,7 +685,9 @@ namespace THMS.UI.WinForms.Controls
                 latest is null ? "Payment" : account.Name,
                 promotions,
                 latest?.DueDate ?? latest?.StatementDate,
-                account.AutoPayFromAccountId);
+                account.AutoPayFromAccountId,
+                _billsOrchestrator.GetCategories(),
+                _billsOrchestrator.LastPaymentCategoryId(account.Id));
             if (dlg.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
             RunActivity(() => _billsOrchestrator.AddManual(
@@ -669,7 +696,8 @@ namespace THMS.UI.WinForms.Controls
                 dlg.Amount,
                 dlg.Date,
                 dlg.Description,
-                latest?.Id));
+                latest?.Id,
+                dlg.CategoryId));
         }
 
         private void SavePosted(Account account, AccountEntryDialog dlg)
@@ -679,7 +707,8 @@ namespace THMS.UI.WinForms.Controls
                 dlg.Date,
                 PostedBalanceCalculator.ToLedgerPostedDelta(account, dlg.Amount),
                 dlg.Description,
-                dlg.CategoryId);
+                dlg.CategoryId,
+                dlg.MortgageSleeve);
             if (!dlg.HasPendingSplits)
                 return;
 
@@ -715,10 +744,7 @@ namespace THMS.UI.WinForms.Controls
 
         private List<Account> PayFromAccounts(Account destination) =>
             AllAccounts()
-                .Where(a => a.Id != destination.Id)
-                .Where(a => destination is CreditAccount or LoanAccount or MortgageAccount
-                    ? a is BankAccount
-                    : a is BankAccount or CreditAccount)
+                .Where(source => PayFromChoice.IsFundingSource(destination, source))
                 .OrderBy(a => a.Name)
                 .ToList();
 

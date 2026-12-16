@@ -4,7 +4,10 @@ namespace THMS.UI.WinForms.Controls
 {
     internal sealed class BalanceProjectionDialog : Form
     {
-        public BalanceProjectionDialog(string accountName, BalanceProjection projection)
+        public BalanceProjectionDialog(
+            string accountName,
+            BalanceProjection projection,
+            BalanceProjection? escrow = null)
         {
             ArgumentNullException.ThrowIfNull(projection);
             Text = $"{accountName} projection";
@@ -17,13 +20,49 @@ namespace THMS.UI.WinForms.Controls
             MinimumSize = new Size(720, 480);
             ClientSize = new Size(840, 560);
 
+            if (escrow is null)
+            {
+                var page = CreatePage(projection, "Balance");
+                page.Dock = DockStyle.Fill;
+                Controls.Add(page);
+            }
+            else
+            {
+                var tabs = new ThmsTabControl { Dock = DockStyle.Fill, MinTabWidth = 110 };
+                tabs.TabPages.Add(Tab("Loan", projection, "Balance"));
+                tabs.TabPages.Add(Tab("Escrow", escrow, "Escrow"));
+                Controls.Add(tabs);
+            }
+
+            KeyPreview = true;
+            KeyDown += (_, e) =>
+            {
+                if (e.KeyCode != Keys.Escape)
+                    return;
+                Close();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+            };
+        }
+
+        private TabPage Tab(string title, BalanceProjection projection, string balanceWord)
+        {
+            var page = new TabPage(title);
+            var content = CreatePage(projection, balanceWord);
+            content.Dock = DockStyle.Fill;
+            page.Controls.Add(content);
+            return page;
+        }
+
+        private Control CreatePage(BalanceProjection projection, string balanceWord)
+        {
             var header = new Label
             {
                 Dock = DockStyle.Top,
                 Height = 48,
                 Padding = new Padding(12, 12, 12, 8),
                 TextAlign = ContentAlignment.MiddleLeft,
-                Text = $"Balance as of {projection.AsOf:d}: {projection.OpeningBalance:c2}    Through {projection.Through:d}"
+                Text = $"{balanceWord} as of {projection.AsOf:d}: {projection.OpeningBalance:c2}    Through {projection.Through:d}"
             };
 
             var grid = new DataGridView
@@ -65,17 +104,10 @@ namespace THMS.UI.WinForms.Controls
             grid.HandleCreated += (_, _) => FitBalance();
             FitBalance();
 
-            Controls.Add(grid);
-            Controls.Add(header);
-            KeyPreview = true;
-            KeyDown += (_, e) =>
-            {
-                if (e.KeyCode != Keys.Escape)
-                    return;
-                Close();
-                e.Handled = true;
-                e.SuppressKeyPress = true;
-            };
+            var page = new Panel { Dock = DockStyle.Fill };
+            page.Controls.Add(grid);
+            page.Controls.Add(header);
+            return page;
         }
 
         private static DataGridViewTextBoxColumn Column(string property, string header, string? format)

@@ -80,16 +80,16 @@ namespace THMS.Logic.Finance.Forecast
                         rule.Amount, rule.IsFinalPaymentDifferent, rule.EndDate, rule.FinalPaymentAmount, next);
                     if (Math.Abs(amount) == Math.Abs(rule.Amount))
                     {
-                        foreach (var split in splits)
-                        {
-                            yield return UnifiedTransactionViewBuilder.ForTransferSplit(
-                                rule,
-                                split,
-                                accountId,
-                                UnifiedTransactionView.ForecastTransferType,
-                                next,
-                                Guid.NewGuid());
-                        }
+                        var rows = new List<UnifiedTransactionView>();
+                        UnifiedTransactionViewBuilder.AddDestinationSplitRows(
+                            rows,
+                            rule,
+                            UnifiedTransactionView.ForecastTransferType,
+                            accountId,
+                            next,
+                            uniqueIds: true);
+                        foreach (var row in rows)
+                            yield return row;
                     }
                 }
 

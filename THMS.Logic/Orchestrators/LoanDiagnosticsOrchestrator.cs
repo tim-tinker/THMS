@@ -99,8 +99,7 @@ namespace THMS.Logic.Orchestrators.Finance
         {
             foreach (var loan in loans)
             {
-                if (!posted.Any(t => t.AccountId == loan.Id) &&
-                    !recurring.Any(r => r.IsActive && r.AccountId == loan.Id))
+                if (!HasPaymentActivity(loan.Id, posted, recurring))
                 {
                     var kind = loan is LeaseAccount ? "Lease" : "Loan";
                     findings.Add($"{kind} with no payments: {loan.Name}");
@@ -109,8 +108,7 @@ namespace THMS.Logic.Orchestrators.Finance
 
             foreach (var mortgage in mortgages)
             {
-                if (!posted.Any(t => t.AccountId == mortgage.Id) &&
-                    !recurring.Any(r => r.IsActive && r.AccountId == mortgage.Id))
+                if (!HasPaymentActivity(mortgage.Id, posted, recurring))
                     findings.Add($"Mortgage with no payments: {mortgage.Name}");
             }
         }
@@ -142,7 +140,7 @@ namespace THMS.Logic.Orchestrators.Finance
                 var owed = AmountOwed(loan, loan.Principal);
                 if (owed <= 0)
                     continue;
-                var remaining = RemainingPrincipal(owed, posted.Where(t => t.AccountId == loan.Id));
+                var remaining = RemainingPrincipal(owed, loan.Id, posted);
                 if (remaining < 0)
                     findings.Add($"Remaining principal is negative: {loan.Name} ({remaining:c2})");
             }
@@ -152,7 +150,7 @@ namespace THMS.Logic.Orchestrators.Finance
                 var owed = AmountOwed(mortgage, mortgage.Principal);
                 if (owed <= 0)
                     continue;
-                var remaining = RemainingPrincipal(owed, posted.Where(t => t.AccountId == mortgage.Id));
+                var remaining = RemainingPrincipal(owed, mortgage.Id, posted);
                 if (remaining < 0)
                     findings.Add($"Remaining principal is negative: {mortgage.Name} ({remaining:c2})");
             }
@@ -222,9 +220,32 @@ namespace THMS.Logic.Orchestrators.Finance
         private static decimal AmountOwed(Account account, decimal principal) =>
             PostedBalanceCalculator.UsesLiabilityLedger(account) ? Math.Max(0m, -principal) : principal;
 
-        private static decimal RemainingPrincipal(decimal originalPrincipal, IEnumerable<PostedTransaction> posted)
+        private static bool HasPaymentActivity(
+            Guid accountId,
+            IReadOnlyList<PostedTransaction> posted,
+            IReadOnlyList<RecurringSingleTransactionRule> recurring) =>
+            posted.Any(t => t.AccountId == accountId || t.Splits.Any(s => SplitTransactionMath.IsTransferTo(s, accountId)))
+            || recurring.Any(r => r.IsActive &&
+                (r.AccountId == accountId || r.Splits.Any(s => SplitTransactionMath.IsTransferTo(s, accountId))));
+
+        private static decimal RemainingPrincipal(
+            decimal originalPrincipal,
+            Guid accountId,
+            IReadOnlyList<PostedTransaction> posted)
         {
-            var splits = posted.Where(t => t.HasSplits).SelectMany(t => t.Splits);
+            var splits = new List<SplitTransactionRow>();
+            foreach (var transaction in posted.Where(t => t.HasSplits))
+            {
+                if (transaction.AccountId == accountId)
+                {
+                    splits.AddRange(transaction.Splits);
+                    continue;
+                }
+
+                splits.AddRange(transaction.Splits.Where(s =>
+                    s.Type == SplitType.Principal && SplitTransactionMath.IsTransferTo(s, accountId)));
+            }
+
             return SplitTransactionMath.SummarizeLoanPayments(originalPrincipal, splits).RemainingPrincipal;
         }
 

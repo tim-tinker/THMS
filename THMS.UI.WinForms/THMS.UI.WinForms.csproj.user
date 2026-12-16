@@ -124,10 +124,16 @@
     <Compile Update="Controls\MatchImportedDialog.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="Controls\MortgagePaymentDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="Controls\NavCalculator.cs">
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Update="Controls\PayAccountDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Controls\PaymentCategoryDialog.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="Controls\PaymentPlanDialog.cs">
@@ -164,6 +170,9 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="Controls\SolarIntervalManagerControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Controls\SplitRowsEditor.cs">
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Update="Controls\SplitTransactionEditor.cs">

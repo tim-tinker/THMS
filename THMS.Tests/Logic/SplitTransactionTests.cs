@@ -1,5 +1,6 @@
 using THMS.Data.Stores;
 using THMS.Domain.Finance.Accounts;
+using THMS.Domain.Finance.Planning;
 using THMS.Domain.Finance.Transactions;
 using THMS.Logic.Finance.Budget;
 using THMS.Logic.Finance.Forecast;
@@ -632,6 +633,234 @@ namespace THMS.Tests.Logic
             var pairs = ImportedTransferPairing.Find([fromSide], [toSide], []);
 
             Assert.That(pairs, Is.Empty);
+        }
+
+        [Test]
+        public void MortgagePayment_PostsPrincipalExpenseOntoMortgageAndEscrowTransferOntoEscrow()
+        {
+            var store = new InMemoryTransactionDataStore();
+            var orchestrator = new TransactionOrchestrator(store);
+            var checking = Guid.NewGuid();
+            var mortgage = Guid.NewGuid();
+            var escrow = Guid.NewGuid();
+            var posted = new PostedTransaction
+            {
+                AccountId = checking,
+                Date = new DateTime(2026, 4, 1),
+                Description = "RoundPoint mortgage",
+                Amount = -2000,
+                ImportedStatus = ImportedStatus.AcceptedNew
+            };
+            store.AddPostedTransaction(posted);
+
+            orchestrator.ApplySplits(posted.Id,
+            [
+                new()
+                {
+                    Amount = -1500,
+                    Type = SplitType.Expense,
+                    CategoryId = DefaultExpenseCategories.PaymentId,
+                    Category = DefaultExpenseCategories.Payment,
+                    FromAccountId = checking,
+                    ToAccountId = mortgage
+                },
+                new()
+                {
+                    Amount = -500,
+                    Type = SplitType.Transfer,
+                    CategoryId = DefaultExpenseCategories.PaymentId,
+                    Category = DefaultExpenseCategories.Payment,
+                    FromAccountId = checking,
+                    ToAccountId = escrow
+                }
+            ]);
+
+            var saved = store.GetPostedTransaction(posted.Id)!;
+            var principal = saved.Splits.Single(split => split.Amount == -1500m);
+            Assert.That(principal.Type, Is.EqualTo(SplitType.Expense));
+            Assert.That(principal.FromAccountId, Is.EqualTo(checking));
+            Assert.That(principal.ToAccountId, Is.EqualTo(mortgage));
+            Assert.That(principal.TransferAccountId, Is.EqualTo(mortgage));
+
+            var checkingTxs = orchestrator.GetTransactionsForAccount(checking);
+            var checkingViews = UnifiedTransactionViewBuilder.Build(
+                checkingTxs.Posted,
+                checkingTxs.PostedTransfers,
+                forAccountId: checking,
+                incomingPostedSplitSources: checkingTxs.IncomingTransferSplitPosted);
+            Assert.That(checkingViews, Has.Count.EqualTo(1));
+            Assert.That(checkingViews[0].Amount, Is.EqualTo(-2000m));
+
+            var mortgageTxs = orchestrator.GetTransactionsForAccount(mortgage);
+            var mortgageViews = UnifiedTransactionViewBuilder.Build(
+                mortgageTxs.Posted,
+                mortgageTxs.PostedTransfers,
+                forAccountId: mortgage,
+                incomingPostedSplitSources: mortgageTxs.IncomingTransferSplitPosted);
+            Assert.That(mortgageViews, Has.Count.EqualTo(1));
+            Assert.That(mortgageViews[0].Amount, Is.EqualTo(1500m));
+            Assert.That(mortgageViews[0].AccountId, Is.EqualTo(mortgage));
+            Assert.That(mortgageViews[0].SplitKind, Is.EqualTo(nameof(SplitType.Expense)));
+            Assert.That(mortgageViews[0].Description, Is.EqualTo("RoundPoint mortgage"));
+            Assert.That(orchestrator.ComputePostedBalance(mortgage, -100000m), Is.EqualTo(-98500m));
+
+            var escrowTxs = orchestrator.GetTransactionsForAccount(escrow);
+            var escrowViews = UnifiedTransactionViewBuilder.Build(
+                escrowTxs.Posted,
+                escrowTxs.PostedTransfers,
+                forAccountId: escrow,
+                incomingPostedSplitSources: escrowTxs.IncomingTransferSplitPosted);
+            Assert.That(escrowViews, Has.Count.EqualTo(1));
+            Assert.That(escrowViews[0].Amount, Is.EqualTo(500m));
+            Assert.That(escrowViews[0].SplitKind, Is.EqualTo(nameof(SplitType.Transfer)));
+
+            var today = new DateTime(2026, 5, 1);
+            var forecast = new ForecastGenerator().GenerateForecast(
+                mortgage,
+                today,
+                today,
+                [
+                    new RecurringSingleTransactionRule
+                    {
+                        IsActive = true,
+                        AccountId = checking,
+                        Amount = -2000,
+                        Frequency = RecurrenceFrequency.Monthly,
+                        NextOccurrence = today,
+                        EndDate = today,
+                        Description = "RoundPoint mortgage",
+                        Splits =
+                        [
+                            new()
+                            {
+                                Amount = -1500,
+                                Type = SplitType.Expense,
+                                ToAccountId = mortgage
+                            },
+                            new()
+                            {
+                                Amount = -500,
+                                Type = SplitType.Transfer,
+                                TransferAccountId = escrow
+                            }
+                        ]
+                    }
+                ],
+                []);
+            Assert.That(forecast, Has.Count.EqualTo(1));
+            Assert.That(forecast[0].Amount, Is.EqualTo(1500m));
+            Assert.That(forecast[0].SplitKind, Is.EqualTo(nameof(SplitType.Expense)));
+        }
+
+        [Test]
+        public void MortgagePayment_AppliesPrincipalToAmountOwedAndEscrowToTheSameAccount()
+        {
+            var store = new InMemoryTransactionDataStore();
+            var orchestrator = new TransactionOrchestrator(store);
+            var checking = Guid.NewGuid();
+            var mortgageId = Guid.NewGuid();
+            var posted = new PostedTransaction
+            {
+                AccountId = checking,
+                Date = new DateTime(2026, 4, 1),
+                Description = "RoundPoint",
+                Amount = -2000,
+                ImportedStatus = ImportedStatus.AcceptedNew
+            };
+            store.AddPostedTransaction(posted);
+            orchestrator.ApplySplits(
+                posted.Id,
+                MortgagePayment.Build(-2000, checking, mortgageId,
+                [
+                    new MortgagePaymentPart(MortgageSleeve.Loan, 1500),
+                    new MortgagePaymentPart(MortgageSleeve.Escrow, 500)
+                ]));
+
+            Assert.That(orchestrator.ComputePostedBalance(checking, 0), Is.EqualTo(-2000m));
+            Assert.That(orchestrator.SumLoanActivity(mortgageId, null), Is.EqualTo(1500m));
+            Assert.That(orchestrator.SumEscrowActivity(mortgageId, null), Is.EqualTo(500m));
+
+            var mortgage = new MortgageAccount
+            {
+                Id = mortgageId,
+                Principal = -200000m,
+                EscrowBalance = 1000m
+            };
+            var statement = new MortgageStatement
+            {
+                AccountId = mortgageId,
+                StatementDate = new DateTime(2026, 3, 15),
+                StatementBalance = -200000m,
+                EscrowBalance = 1000m
+            };
+            Assert.That(
+                MortgageAccountBalances.AmountOwed(
+                    mortgage,
+                    [statement],
+                    after => orchestrator.SumLoanActivity(mortgageId, after)),
+                Is.EqualTo(-198500m));
+            Assert.That(
+                MortgageAccountBalances.EscrowAvailable(
+                    mortgage,
+                    [statement],
+                    after => orchestrator.SumEscrowActivity(mortgageId, after)),
+                Is.EqualTo(1500m));
+
+            var checkingTxs = orchestrator.GetTransactionsForAccount(checking);
+            var checkingViews = UnifiedTransactionViewBuilder.Build(
+                checkingTxs.Posted,
+                checkingTxs.PostedTransfers,
+                forAccountId: checking,
+                incomingPostedSplitSources: checkingTxs.IncomingTransferSplitPosted);
+            Assert.That(checkingViews, Has.Count.EqualTo(1));
+            Assert.That(checkingViews[0].Amount, Is.EqualTo(-2000m));
+
+            var mortgageTxs = orchestrator.GetTransactionsForAccount(mortgageId);
+            var mortgageViews = UnifiedTransactionViewBuilder.Build(
+                mortgageTxs.Posted,
+                mortgageTxs.PostedTransfers,
+                forAccountId: mortgageId,
+                incomingPostedSplitSources: mortgageTxs.IncomingTransferSplitPosted);
+            Assert.That(mortgageViews, Has.Count.EqualTo(1));
+            Assert.That(mortgageViews[0].Amount, Is.EqualTo(1500m));
+            Assert.That(mortgageViews[0].LoanAmount, Is.EqualTo(1500m));
+            Assert.That(mortgageViews[0].EscrowAmount, Is.EqualTo(500m));
+            Assert.That(mortgageViews[0].Category, Is.EqualTo(MortgagePayment.RowLabel));
+            Assert.That(mortgageViews[0].Description, Is.EqualTo("RoundPoint"));
+
+            store.AddPostedTransaction(new PostedTransaction
+            {
+                AccountId = mortgageId,
+                Date = new DateTime(2026, 4, 2),
+                Description = "Interest",
+                Amount = -80m,
+                MortgageSleeve = MortgageSleeve.Loan,
+                ImportedStatus = ImportedStatus.AcceptedNew
+            });
+            store.AddPostedTransaction(new PostedTransaction
+            {
+                AccountId = mortgageId,
+                Date = new DateTime(2026, 4, 3),
+                Description = "County tax",
+                Amount = -40m,
+                MortgageSleeve = MortgageSleeve.Escrow,
+                ImportedStatus = ImportedStatus.AcceptedNew
+            });
+            Assert.That(orchestrator.SumLoanActivity(mortgageId, null), Is.EqualTo(1420m));
+            Assert.That(orchestrator.SumEscrowActivity(mortgageId, null), Is.EqualTo(460m));
+
+            var withCharges = orchestrator.GetTransactionsForAccount(mortgageId);
+            var chargeViews = UnifiedTransactionViewBuilder.Build(
+                withCharges.Posted,
+                withCharges.PostedTransfers,
+                forAccountId: mortgageId,
+                incomingPostedSplitSources: withCharges.IncomingTransferSplitPosted);
+            var interest = chargeViews.Single(row => row.Description == "Interest");
+            var tax = chargeViews.Single(row => row.Description == "County tax");
+            Assert.That(interest.LoanAmount, Is.EqualTo(-80m));
+            Assert.That(interest.EscrowAmount, Is.Null);
+            Assert.That(tax.LoanAmount, Is.Null);
+            Assert.That(tax.EscrowAmount, Is.EqualTo(-40m));
         }
 
         [Test]

@@ -1,4 +1,5 @@
 using THMS.Domain.Finance.Accounts;
+using THMS.Domain.Finance.Transactions;
 
 namespace THMS.UI.WinForms.Controls
 {
@@ -8,11 +9,19 @@ namespace THMS.UI.WinForms.Controls
         private readonly NumericUpDown _amount = new();
         private readonly DateTimePicker _date = new();
         private readonly TextBox _description = new();
+        private readonly ComboBox? _category;
+        private bool _categoryChosen;
 
         public Guid CounterpartyAccountId { get; private set; }
         public decimal Amount { get; private set; }
         public DateTime Date { get; private set; }
         public string Description { get; private set; } = "";
+        public Guid? CategoryId { get; private set; }
+
+        public static Guid DefaultCategoryId(Account? destination) =>
+            destination is UntrackedAccount
+                ? DefaultExpenseCategories.UncategorizedId
+                : DefaultExpenseCategories.TransferId;
 
         public AccountCounterpartyDialog(
             string title,
@@ -21,7 +30,8 @@ namespace THMS.UI.WinForms.Controls
             Guid? preferredCounterpartyId = null,
             decimal? defaultAmount = null,
             DateTime? defaultDate = null,
-            string? defaultDescription = null)
+            string? defaultDescription = null,
+            IReadOnlyList<ExpenseCategory>? categories = null)
         {
             Text = title;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -30,7 +40,7 @@ namespace THMS.UI.WinForms.Controls
             MaximizeBox = false;
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(460, 276);
+            ClientSize = new Size(460, categories is null ? 276 : 316);
 
             var y = 16;
             Controls.Add(LabelAt(counterpartyLabel, 16, y));
@@ -74,10 +84,23 @@ namespace THMS.UI.WinForms.Controls
             _description.Width = 280;
             _description.Text = defaultDescription ?? "";
             Controls.Add(_description);
+            y += 40;
 
-            var save = new ThmsButton { Text = "Save", Left = 220, Top = 204 };
+            if (categories is not null)
+            {
+                Controls.Add(LabelAt("Category", 16, y));
+                _category = new ComboBox { Left = 140, Top = y, Width = 280 };
+                CategoryTreeUi.BindAssignableCategories(_category, categories, DefaultExpenseCategories.TransferId);
+                _category.SelectionChangeCommitted += (_, _) => _categoryChosen = true;
+                Controls.Add(_category);
+            }
+
+            _counterparty.SelectedIndexChanged += (_, _) => ApplyDefaultCategory();
+            ApplyDefaultCategory();
+
+            var save = new ThmsButton { Text = "Save", Left = 220, Top = categories is null ? 204 : 244 };
             save.Click += OnSave;
-            var cancel = new ThmsButton { Text = "Cancel", Left = 330, Top = 204 };
+            var cancel = new ThmsButton { Text = "Cancel", Left = 330, Top = categories is null ? 204 : 244 };
             cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
             Controls.Add(save);
             Controls.Add(cancel);
@@ -100,8 +123,22 @@ namespace THMS.UI.WinForms.Controls
             Amount = _amount.Value;
             Date = _date.Value.Date;
             Description = _description.Text.Trim();
+            CategoryId = _category?.SelectedItem is CategoryListItem item ? item.CategoryId : null;
             DialogResult = DialogResult.OK;
             Close();
+        }
+
+        private void ApplyDefaultCategory()
+        {
+            if (_category is null || _categoryChosen)
+                return;
+
+            var id = DefaultCategoryId(_counterparty.SelectedItem as Account);
+            var match = _category.Items.OfType<CategoryListItem>().FirstOrDefault(item => item.CategoryId == id)
+                ?? _category.Items.OfType<CategoryListItem>()
+                    .FirstOrDefault(item => item.CategoryId == DefaultExpenseCategories.UncategorizedId);
+            if (match is not null)
+                _category.SelectedItem = match;
         }
     }
 }

@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using THMS.Domain.Finance.Accounts;
 using THMS.Domain.Finance.Transactions;
 
 namespace THMS.Data.Stores.SqlTables
@@ -30,6 +31,7 @@ namespace THMS.Data.Stores.SqlTables
             EnsureColumn(conn, "Origin", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(conn, "OriginId", "TEXT");
             EnsureColumn(conn, "Status", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumn(conn, "MortgageSleeve", "INTEGER NOT NULL DEFAULT 0");
         }
 
         public void Add(SqliteConnection conn, FutureSingleTransaction transaction)
@@ -38,10 +40,10 @@ namespace THMS.Data.Stores.SqlTables
             cmd.CommandText = @"
                 INSERT INTO FutureSingleTransactions
                 (Id, AccountId, Date, Description, Amount, Category, CategoryId, IsRealized, PostedTransactionId, IsUserCreated,
-                 IsPlannedPayment, StatementId, PromotionalBalanceId, PlanningNote, Origin, OriginId, Status)
+                 IsPlannedPayment, StatementId, PromotionalBalanceId, PlanningNote, Origin, OriginId, Status, MortgageSleeve)
                 VALUES
                 (@Id, @AccountId, @Date, @Description, @Amount, @Category, @CategoryId, @IsRealized, @PostedTransactionId, @IsUserCreated,
-                 @IsPlannedPayment, @StatementId, @PromotionalBalanceId, @PlanningNote, @Origin, @OriginId, @Status);";
+                 @IsPlannedPayment, @StatementId, @PromotionalBalanceId, @PlanningNote, @Origin, @OriginId, @Status, @MortgageSleeve);";
             Bind(cmd, transaction);
             cmd.ExecuteNonQuery();
         }
@@ -66,7 +68,8 @@ namespace THMS.Data.Stores.SqlTables
                     PlanningNote = @PlanningNote,
                     Origin = @Origin,
                     OriginId = @OriginId,
-                    Status = @Status
+                    Status = @Status,
+                    MortgageSleeve = @MortgageSleeve
                 WHERE Id = @Id;";
             Bind(cmd, transaction);
             cmd.ExecuteNonQuery();
@@ -153,7 +156,7 @@ namespace THMS.Data.Stores.SqlTables
 
         private const string SelectColumns =
             @"SELECT Id, AccountId, Date, Description, Amount, Category, IsRealized, PostedTransactionId, IsUserCreated, CategoryId,
-                     IsPlannedPayment, StatementId, PromotionalBalanceId, PlanningNote, Origin, OriginId, Status";
+                     IsPlannedPayment, StatementId, PromotionalBalanceId, PlanningNote, Origin, OriginId, Status, MortgageSleeve";
 
         private static void Bind(SqliteCommand cmd, FutureSingleTransaction transaction)
         {
@@ -178,6 +181,7 @@ namespace THMS.Data.Stores.SqlTables
             cmd.Parameters.AddWithValue("@Origin", (int)transaction.Origin);
             cmd.Parameters.AddWithValue("@OriginId", BindGuid(transaction.OriginId));
             cmd.Parameters.AddWithValue("@Status", (int)transaction.Status);
+            cmd.Parameters.AddWithValue("@MortgageSleeve", (int)transaction.MortgageSleeve);
         }
 
         private static FutureSingleTransaction Read(SqliteDataReader reader)
@@ -200,7 +204,8 @@ namespace THMS.Data.Stores.SqlTables
                 PlanningNote = reader.FieldCount > 13 && !reader.IsDBNull(13) ? reader.GetString(13) : null,
                 Origin = ReadEnum(reader, 14, ExpectedOrigin.Manual),
                 OriginId = SqliteCategoryColumns.ReadId(reader, 15),
-                Status = ReadEnum(reader, 16, ExpectedStatus.Planned)
+                Status = ReadEnum(reader, 16, ExpectedStatus.Planned),
+                MortgageSleeve = ReadEnum(reader, 17, MortgageSleeve.None)
             };
         }
 

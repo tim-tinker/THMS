@@ -171,6 +171,27 @@ namespace THMS.Logic.Orchestrators
                     && Math.Abs((item.Date.Date - row.Date.Date).TotalDays) <= BillsOrchestrator.MatchDayTolerance;
             });
 
+        public decimal SumEscrowPostedTo(Guid accountId, DateTime? afterExclusive = null) =>
+            _store.SumIncomingEscrowSplitAmounts(accountId, afterExclusive: afterExclusive);
+
+        public decimal SumEscrowActivity(Guid accountId, DateTime? afterExclusive = null) =>
+            SumEscrowPostedTo(accountId, afterExclusive)
+            + MortgageAccountBalances.EscrowSleeveActivity(
+                _store.GetPostedTransactions(accountId),
+                afterExclusive,
+                _store.GetPostedTransferTransactions(accountId));
+
+        public decimal SumLoanActivity(Guid accountId, DateTime? afterExclusive)
+        {
+            var escrowSleeve = MortgageAccountBalances.EscrowSleeveActivity(
+                _store.GetPostedTransactions(accountId),
+                afterExclusive,
+                _store.GetPostedTransferTransactions(accountId));
+            if (afterExclusive is DateTime after)
+                return SumPostedAmountsAfter(accountId, after) - escrowSleeve;
+            return ComputePostedBalance(accountId, 0) - escrowSleeve;
+        }
+
         public decimal ComputePostedBalance(Guid accountId, decimal startingBalance)
         {
             return PostedBalanceCalculator.Compute(
@@ -414,18 +435,14 @@ namespace THMS.Logic.Orchestrators
                 if (copy.Id == Guid.Empty)
                     copy.Id = Guid.NewGuid();
                 copy.ParentTransactionId = parentId;
-                if (copy.Type == SplitType.Transfer)
-                {
-                    if (copy.ToAccountId is null && copy.TransferAccountId is Guid destination && destination != Guid.Empty)
-                        copy.ToAccountId = destination;
-                    copy.TransferAccountId = copy.ToAccountId;
-                }
-                else
-                {
-                    copy.TransferAccountId = null;
+                if ((copy.ToAccountId is null || copy.ToAccountId == Guid.Empty)
+                    && copy.TransferAccountId is Guid destination && destination != Guid.Empty)
+                    copy.ToAccountId = destination;
+                if (copy.FromAccountId == Guid.Empty)
                     copy.FromAccountId = null;
+                if (copy.ToAccountId == Guid.Empty)
                     copy.ToAccountId = null;
-                }
+                copy.TransferAccountId = copy.ToAccountId is Guid to && to != Guid.Empty ? to : null;
                 prepared.Add(copy);
             }
 

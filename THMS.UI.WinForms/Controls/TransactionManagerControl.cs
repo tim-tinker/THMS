@@ -31,6 +31,7 @@ namespace THMS.UI.WinForms.Controls
         private BindingSource _accountsSource = new BindingSource();
         private BindingSource _transactionsSource = new BindingSource();
         private Label? lblLoadStatus;
+        private Label? lblSleeveTotals;
         private ProgressBar? progressLoad;
         private CancellationTokenSource? _txLoadCts;
         private bool _ready;
@@ -177,6 +178,58 @@ namespace THMS.UI.WinForms.Controls
                 SortMode = DataGridViewColumnSortMode.NotSortable
             });
 
+            detailGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "LedgerPositionColumn",
+                DataPropertyName = nameof(UnifiedTransactionView.PositionAmount),
+                HeaderText = "Positions",
+                ReadOnly = true,
+                Visible = false,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
+                SortMode = DataGridViewColumnSortMode.NotSortable,
+                DefaultCellStyle = new DataGridViewCellStyle
+                {
+                    Format = "c2",
+                    NullValue = "",
+                    Alignment = DataGridViewContentAlignment.MiddleRight
+                }
+            });
+
+            detailGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "LedgerEscrowColumn",
+                DataPropertyName = nameof(UnifiedTransactionView.EscrowAmount),
+                HeaderText = "Escrow",
+                ReadOnly = true,
+                Visible = false,
+                ToolTipText = "Escrow added by a payment, or reduced by tax and insurance",
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
+                SortMode = DataGridViewColumnSortMode.NotSortable,
+                DefaultCellStyle = new DataGridViewCellStyle
+                {
+                    Format = "c2",
+                    NullValue = "",
+                    Alignment = DataGridViewContentAlignment.MiddleRight
+                }
+            });
+
+            var escrowColumn = new DataGridViewTextBoxColumn
+            {
+                Name = "EscrowColumn",
+                DataPropertyName = nameof(UnifiedAccountView.EscrowBalance),
+                HeaderText = "Escrow / positions",
+                ReadOnly = true,
+                ToolTipText = "Escrow available on a mortgage, or the position value of an investment",
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
+                DefaultCellStyle = new DataGridViewCellStyle
+                {
+                    Format = "c2",
+                    NullValue = "N/A",
+                    Alignment = DataGridViewContentAlignment.MiddleRight
+                }
+            };
+            masterGrid.Columns.Insert(BalanceColumn.Index + 1, escrowColumn);
+
             detailGrid.DataSource = _transactionsSource;
             masterGrid.DataSource = _accountsSource;
             BalanceColumn.DefaultCellStyle.NullValue = "N/A";
@@ -274,6 +327,14 @@ namespace THMS.UI.WinForms.Controls
                 MarqueeAnimationSpeed = 30,
                 Visible = false
             };
+            lblSleeveTotals = new Label
+            {
+                AutoSize = true,
+                Margin = new Padding(12, 8, 8, 4),
+                Visible = false,
+                Name = "sleeveTotals"
+            };
+            forecastBar.Controls.Add(lblSleeveTotals);
             forecastBar.Controls.Add(lblLoadStatus);
             forecastBar.Controls.Add(progressLoad);
 
@@ -317,7 +378,9 @@ namespace THMS.UI.WinForms.Controls
                 var accounts = _accountOrchestrator.GetAllAccounts().ToList();
                 if (_hostProvidesAccounts)
                 {
-                    _accountsSource.DataSource = UnifiedAccountViewBuilder.Build(accounts);
+                    var hosted = UnifiedAccountViewBuilder.Build(accounts);
+                    ApplyLiveMortgageBalances(accounts, hosted);
+                    _accountsSource.DataSource = hosted;
                     return;
                 }
 
@@ -337,15 +400,37 @@ namespace THMS.UI.WinForms.Controls
                         liveBalances[account.Id] = display;
                 }
 
-                _accountsSource.DataSource = UnifiedAccountViewBuilder.Build(
+                var views = UnifiedAccountViewBuilder.Build(
                     accounts,
                     nextPayments,
                     livePostedBalances: liveBalances,
                     unreconciledAccountIds: _reconciliationOrchestrator.AccountIdsWithUnreconciled());
+                ApplyLiveMortgageBalances(accounts, views);
+                _accountsSource.DataSource = views;
             }
             finally
             {
                 _suspendAccountChange = false;
+            }
+        }
+
+        private void ApplyLiveMortgageBalances(IReadOnlyList<Account> accounts, List<UnifiedAccountView> views)
+        {
+            var byId = accounts.ToDictionary(account => account.Id);
+            foreach (var view in views)
+            {
+                if (byId.GetValueOrDefault(view.Id) is not MortgageAccount mortgage)
+                    continue;
+
+                var statements = _statements.GetForAccount(mortgage.Id).ToList();
+                view.EscrowBalance = MortgageAccountBalances.EscrowAvailable(
+                    mortgage,
+                    statements,
+                    after => _txOrchestrator.SumEscrowActivity(mortgage.Id, after));
+                view.Balance ??= MortgageAccountBalances.AmountOwed(
+                    mortgage,
+                    statements,
+                    after => _txOrchestrator.SumLoanActivity(mortgage.Id, after));
             }
         }
 
@@ -1152,7 +1237,7 @@ namespace THMS.UI.WinForms.Controls
             return parent is PostedTransaction or FutureSingleTransaction or FutureTransferTransaction;
         }
 
-        private void OpenTransactionEditor(UnifiedTransactionView view)
+        private void OpenTransactionEditor(UnifiedTransactionView view, bool editSplits = false)
         {
             var parent = _txOrchestrator.GetParent(view.LookupId);
             if (parent is not (PostedTransaction or FutureSingleTransaction or FutureTransferTransaction))
@@ -1169,7 +1254,10 @@ namespace THMS.UI.WinForms.Controls
             var account = _accountOrchestrator.GetAllAccounts().FirstOrDefault(item => item.Id == view.AccountId);
             var showIssuerSign = parent is not FutureTransferTransaction
                 && account is CreditAccount or LoanAccount or MortgageAccount;
-            var hint = showIssuerSign
+            var mortgageEntry = account is MortgageAccount && !parent.HasSplits;
+            var hint = mortgageEntry
+                ? "Interest is a negative amount on the loan. Tax and insurance are a negative amount on escrow."
+                : showIssuerSign
                 ? "A charge is a negative amount. A payment is positive."
                 : parent switch
                 {
@@ -1177,9 +1265,8 @@ namespace THMS.UI.WinForms.Controls
                     PostedTransferTransaction => "Negative amounts leave this account. Positive amounts come in.",
                     _ => "Negative amounts leave this account. Positive amounts are deposits."
                 };
-            if (parent.HasSplits)
-                hint += " Amount and category are changed from Split Transaction.";
-
+            var editingSplits = parent.HasSplits || editSplits;
+            var accounts = _accountOrchestrator.GetAllAccounts().ToList();
             using var dialog = new AccountEntryDialog(
                 hint,
                 categories,
@@ -1189,26 +1276,30 @@ namespace THMS.UI.WinForms.Controls
                     : parent.Amount,
                 initialDate: parent.Date,
                 initialCategoryId: parent.CategoryId,
-                lockAmount: parent.HasSplits,
-                lockCategory: parent.HasSplits,
-                categoryIsSplit: parent.HasSplits,
-                accounts: _accountOrchestrator.GetAllAccounts().ToList(),
-                existingSplits: parent.Splits);
+                categoryIsSplit: editingSplits,
+                accounts: accounts,
+                existingSplits: editingSplits
+                    ? SeedSplits(parent, view.AccountId, categories, accounts)
+                    : parent.Splits,
+                chooseMortgageSleeve: mortgageEntry,
+                mortgageSleeve: parent is BaseSingleAccountTransaction single ? single.MortgageSleeve : MortgageSleeve.None,
+                fundingAccountId: parent is BaseSingleAccountTransaction funded && funded.AccountId != Guid.Empty
+                    ? funded.AccountId
+                    : view.AccountId);
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
 
             try
             {
-                _activityOrchestrator.UpdateLedgerEntry(
-                    parent.Id,
-                    dialog.Date,
-                    showIssuerSign
-                        ? PostedBalanceCalculator.ToLedgerPostedDelta(account, dialog.Amount)
-                        : dialog.Amount,
-                    dialog.Description,
-                    dialog.CategoryId);
-                if (dialog.HasPendingSplits)
-                    ApplyChosenSplits(parent.Id, dialog.PendingSplits);
+                var ledgerAmount = showIssuerSign
+                    ? PostedBalanceCalculator.ToLedgerPostedDelta(account, dialog.Amount)
+                    : dialog.Amount;
+                dialog.ApplyTo(
+                    _activityOrchestrator,
+                    _txOrchestrator,
+                    parent,
+                    ledgerAmount,
+                    dialog.HasPendingSplits || !mortgageEntry ? null : dialog.MortgageSleeve);
                 RefreshAll();
                 DataChanged?.Invoke(this, EventArgs.Empty);
             }
@@ -1258,13 +1349,6 @@ namespace THMS.UI.WinForms.Controls
             return prompt;
         }
 
-        private void ApplyChosenSplits(Guid transactionId, IReadOnlyList<SplitTransactionRow> splits)
-        {
-            var rows = splits.Select(split => split.Clone()).ToList();
-            if (!_txOrchestrator.TryApplyAsWholeTransfer(transactionId, rows))
-                _txOrchestrator.ApplySplits(transactionId, rows);
-        }
-
         private static bool CanSplit(UnifiedTransactionView view) =>
             view.Type is UnifiedTransactionView.PostedType
                 or UnifiedTransactionView.PostedTransferType
@@ -1293,37 +1377,7 @@ namespace THMS.UI.WinForms.Controls
             if (!CanSplit(view))
                 return;
 
-            var parentId = view.LookupId;
-            var parent = _txOrchestrator.GetParent(parentId);
-            if (parent is null)
-                return;
-
-            var amount = parent.Amount;
-            var description = parent.Description ?? view.Description;
-            var categories = _categoryOrchestrator.GetActiveCategories();
-            var accounts = _accountOrchestrator.GetAllAccounts().ToList();
-            var existing = SeedSplits(parent, view.AccountId, categories, accounts);
-
-            using var editor = new SplitTransactionEditor(
-                description,
-                amount,
-                existing,
-                categories,
-                accounts);
-            if (editor.ShowDialog(FindForm()) != DialogResult.OK)
-                return;
-
-            try
-            {
-                if (!_txOrchestrator.TryApplyAsWholeTransfer(parentId, editor.Result))
-                    _txOrchestrator.ApplySplits(parentId, editor.Result);
-
-                RefreshAll();
-            }
-            catch (InvalidOperationException ex)
-            {
-                ExceptionDialog.Show(FindForm(), "Split Transaction", ex, icon: MessageBoxIcon.Information);
-            }
+            OpenTransactionEditor(view, editSplits: true);
         }
 
         private void OnDeleteRuleClicked(object? sender, EventArgs e)
@@ -1424,6 +1478,27 @@ namespace THMS.UI.WinForms.Controls
             if (_accountsSource.Current is not UnifiedAccountView account)
                 return;
 
+            var selected = _accountOrchestrator.GetAccount(account.Id);
+            var mortgage = selected is MortgageAccount;
+            var investment = selected is InvestmentAccount;
+            AmountColumn.HeaderText = mortgage ? "Loan" : investment ? "Cash" : "Amount";
+            AmountColumn.DataPropertyName = mortgage
+                ? nameof(UnifiedTransactionView.LoanAmount)
+                : nameof(UnifiedTransactionView.Amount);
+            if (detailGrid.Columns["LedgerEscrowColumn"] is DataGridViewColumn escrowColumn)
+                escrowColumn.Visible = mortgage;
+            if (detailGrid.Columns["LedgerPositionColumn"] is DataGridViewColumn positionColumn)
+                positionColumn.Visible = investment;
+            if (lblSleeveTotals is not null)
+            {
+                lblSleeveTotals.Visible = mortgage || investment;
+                lblSleeveTotals.Text = mortgage
+                    ? $"Amount owed {account.Balance:C2}    Escrow {account.EscrowBalance:C2}"
+                    : investment
+                        ? SleeveInvestmentText(account)
+                        : "";
+            }
+
             _txLoadCts?.Cancel();
             var cts = new CancellationTokenSource();
             _txLoadCts = cts;
@@ -1464,6 +1539,13 @@ namespace THMS.UI.WinForms.Controls
             progressLoad.Visible = false;
             lblLoadStatus.Visible = false;
             lblLoadStatus.Text = "";
+        }
+
+        private static string SleeveInvestmentText(UnifiedAccountView account)
+        {
+            var cash = account.Balance ?? 0;
+            var positions = account.EscrowBalance ?? 0;
+            return $"Cash {cash:C2}    Positions {positions:C2}    Total {(cash + positions):C2}";
         }
 
         private Guid? CurrentAccountId =>

@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using THMS.Domain.Finance.Accounts;
 using THMS.Domain.Finance.Transactions;
 
 namespace THMS.Data.Stores.SqlTables
@@ -28,6 +29,7 @@ namespace THMS.Data.Stores.SqlTables
             EnsureColumn(conn, "LastOccurrence", "TEXT");
             EnsureColumn(conn, "IsUserCreated", "INTEGER NOT NULL DEFAULT 0");
             SqliteCategoryColumns.EnsureCategoryId(conn, "RecurringSingleTransactionRules");
+            EnsureColumn(conn, "MortgageSleeve", "INTEGER NOT NULL DEFAULT 0");
         }
 
         public void Add(SqliteConnection conn, RecurringSingleTransactionRule rule)
@@ -36,10 +38,10 @@ namespace THMS.Data.Stores.SqlTables
             cmd.CommandText = @"
                 INSERT INTO RecurringSingleTransactionRules
                 (Id, AccountId, Date, Description, Amount, Category, CategoryId, Frequency,
-                 LastOccurrence, EndDate, IsActive, IsFinalPaymentDifferent, FinalPaymentAmount, IsUserCreated)
+                 LastOccurrence, EndDate, IsActive, IsFinalPaymentDifferent, FinalPaymentAmount, IsUserCreated, MortgageSleeve)
                 VALUES
                 (@Id, @AccountId, @Date, @Description, @Amount, @Category, @CategoryId, @Frequency,
-                 @LastOccurrence, @EndDate, @IsActive, @IsFinalPaymentDifferent, @FinalPaymentAmount, @IsUserCreated);";
+                 @LastOccurrence, @EndDate, @IsActive, @IsFinalPaymentDifferent, @FinalPaymentAmount, @IsUserCreated, @MortgageSleeve);";
             Bind(cmd, rule);
             cmd.ExecuteNonQuery();
         }
@@ -61,7 +63,8 @@ namespace THMS.Data.Stores.SqlTables
                     IsActive = @IsActive,
                     IsFinalPaymentDifferent = @IsFinalPaymentDifferent,
                     FinalPaymentAmount = @FinalPaymentAmount,
-                    IsUserCreated = @IsUserCreated
+                    IsUserCreated = @IsUserCreated,
+                    MortgageSleeve = @MortgageSleeve
                 WHERE Id = @Id;";
             Bind(cmd, rule);
             cmd.ExecuteNonQuery();
@@ -104,7 +107,7 @@ namespace THMS.Data.Stores.SqlTables
 
         private const string SelectColumns =
             @"SELECT Id, AccountId, Date, Description, Amount, Category, Frequency,
-                     LastOccurrence, EndDate, IsActive, IsFinalPaymentDifferent, FinalPaymentAmount, IsUserCreated, CategoryId";
+                     LastOccurrence, EndDate, IsActive, IsFinalPaymentDifferent, FinalPaymentAmount, IsUserCreated, CategoryId, MortgageSleeve";
 
         private static void Bind(SqliteCommand cmd, RecurringSingleTransactionRule rule)
         {
@@ -122,6 +125,7 @@ namespace THMS.Data.Stores.SqlTables
             cmd.Parameters.AddWithValue("@IsFinalPaymentDifferent", rule.IsFinalPaymentDifferent ? 1 : 0);
             cmd.Parameters.AddWithValue("@FinalPaymentAmount", (object?)rule.FinalPaymentAmount ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@IsUserCreated", rule.IsUserCreated ? 1 : 0);
+            cmd.Parameters.AddWithValue("@MortgageSleeve", (int)rule.MortgageSleeve);
         }
 
         private static RecurringSingleTransactionRule Read(SqliteDataReader reader)
@@ -141,7 +145,10 @@ namespace THMS.Data.Stores.SqlTables
                 IsFinalPaymentDifferent = reader.GetInt32(10) == 1,
                 FinalPaymentAmount = reader.IsDBNull(11) ? null : (decimal)(double)reader.GetDouble(11),
                 IsUserCreated = reader.FieldCount > 12 && !reader.IsDBNull(12) && reader.GetInt32(12) == 1,
-                CategoryId = SqliteCategoryColumns.ReadId(reader, 13)
+                CategoryId = SqliteCategoryColumns.ReadId(reader, 13),
+                MortgageSleeve = reader.FieldCount > 14 && !reader.IsDBNull(14)
+                    ? (MortgageSleeve)reader.GetInt32(14)
+                    : MortgageSleeve.None
             };
         }
 

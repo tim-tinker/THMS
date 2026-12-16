@@ -1,7 +1,9 @@
 using THMS.Domain.Finance.Accounts;
 using THMS.Domain.Finance.Transactions;
 using THMS.Logic.Finance.Categories;
+using THMS.Logic.Finance.Transactions;
 using THMS.Logic.Orchestrators;
+using THMS.Logic.Orchestrators.Finance;
 
 namespace THMS.UI.WinForms.Controls
 {
@@ -11,12 +13,23 @@ namespace THMS.UI.WinForms.Controls
         private readonly DateTimePicker _date = new();
         private readonly TextBox _description = new();
         private readonly ComboBox _category = new();
+        private readonly ComboBox? _sleeve;
+        private readonly Label? _sleeveLabel;
+        private readonly SplitRowsEditor _splits;
+        private readonly TableLayoutPanel _layout = new();
+        private readonly Panel _header = new();
+        private readonly Panel _footer = new();
+        private readonly Button _save = new ThmsButton { Text = "Save", TabIndex = 5 };
+        private readonly Button _cancel = new ThmsButton { Text = "Cancel", TabIndex = 6 };
+        private readonly bool _chooseMortgageSleeve;
         private readonly bool _requireCategory;
         private readonly bool _lockCategory;
         private readonly bool _lockAmount;
         private readonly Guid? _lockedCategoryValue;
-        private readonly IReadOnlyList<Account> _accounts;
         private readonly List<SplitTransactionRow> _existingSplits;
+        private readonly int _headerHeightWithSleeve;
+        private readonly int _headerHeightWithoutSleeve;
+        private Size _compactClientSize;
         private List<ExpenseCategory> _categories;
         private List<SplitTransactionRow> _pendingSplits = [];
         private Guid? _categoryId;
@@ -32,6 +45,7 @@ namespace THMS.UI.WinForms.Controls
         public DateTime Date { get; private set; }
         public string Description { get; private set; } = "";
         public Guid? CategoryId { get; private set; }
+        public MortgageSleeve MortgageSleeve { get; private set; }
         public bool HasPendingSplits { get; private set; }
         public IReadOnlyList<SplitTransactionRow> PendingSplits => _pendingSplits;
 
@@ -47,7 +61,10 @@ namespace THMS.UI.WinForms.Controls
             bool lockCategory = false,
             bool categoryIsSplit = false,
             IReadOnlyList<Account>? accounts = null,
-            IEnumerable<SplitTransactionRow>? existingSplits = null)
+            IEnumerable<SplitTransactionRow>? existingSplits = null,
+            bool chooseMortgageSleeve = false,
+            MortgageSleeve mortgageSleeve = MortgageSleeve.None,
+            Guid? fundingAccountId = null)
         {
             Text = "Transaction Details";
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -57,17 +74,27 @@ namespace THMS.UI.WinForms.Controls
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.Dpi;
             BackColor = Color.White;
-            ClientSize = new Size(728, 360);
 
+            var accountList = accounts ?? [];
             _categories = categories.ToList();
-            _accounts = accounts ?? [];
             _existingSplits = existingSplits?.Select(split => split.Clone()).ToList() ?? [];
+            _chooseMortgageSleeve = chooseMortgageSleeve;
+            if (chooseMortgageSleeve)
+            {
+                _sleeve = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
+                _sleeve.Items.AddRange(["Loan", "Escrow"]);
+                _sleeve.SelectedIndex = mortgageSleeve == MortgageSleeve.Escrow ? 1 : 0;
+            }
             _categoryId = lockedCategoryId ?? initialCategoryId;
             _displaySplit = categoryIsSplit;
             _lockCategory = lockCategory || lockedCategoryId is not null;
             _lockAmount = lockAmount;
             _requireCategory = lockedCategoryId is not null;
             _lockedCategoryValue = lockedCategoryId ?? (lockCategory ? initialCategoryId : null);
+            _splits = new SplitRowsEditor(_categories, accountList, fundingAccountId)
+            {
+                Visible = false
+            };
 
             const int margin = 24;
             const int contentWidth = 680;
@@ -79,9 +106,10 @@ namespace THMS.UI.WinForms.Controls
             _description.Left = margin;
             _description.Top = y;
             _description.Width = contentWidth;
+            _description.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _description.TabIndex = 0;
             _description.Text = defaultDescription ?? "";
-            Controls.Add(_description);
+            _header.Controls.Add(_description);
             y += _description.Height + fieldGap;
 
             _amount.Font = AmountFont;
@@ -109,7 +137,7 @@ namespace THMS.UI.WinForms.Controls
                     AutoSize = true,
                     MaximumSize = new Size(hintWidth, 0)
                 };
-                Controls.Add(hintLabel);
+                _header.Controls.Add(hintLabel);
             }
 
             var rowHeight = Math.Max(_amount.Height, hintLabel?.Height ?? 0);
@@ -120,13 +148,13 @@ namespace THMS.UI.WinForms.Controls
                 hintLabel.Top = y + Math.Max(0, (rowHeight - hintLabel.Height) / 2);
             }
 
-            Controls.Add(_amount);
+            _header.Controls.Add(_amount);
             y += rowHeight + fieldGap;
 
             var dateLabel = FieldLabel("Date");
             dateLabel.Left = margin;
             dateLabel.Top = y;
-            Controls.Add(dateLabel);
+            _header.Controls.Add(dateLabel);
             y += dateLabel.Height + labelGap;
 
             _date.Left = margin;
@@ -135,49 +163,148 @@ namespace THMS.UI.WinForms.Controls
             _date.Format = DateTimePickerFormat.Short;
             _date.TabIndex = 2;
             _date.Value = initialDate is DateTime date && date.Year > 1 ? date.Date : DateTime.Today;
-            Controls.Add(_date);
+            _header.Controls.Add(_date);
             y += _date.Height + fieldGap;
 
             var categoryLabel = FieldLabel("Category");
             categoryLabel.Left = margin;
             categoryLabel.Top = y;
-            Controls.Add(categoryLabel);
+            _header.Controls.Add(categoryLabel);
             y += categoryLabel.Height + labelGap;
 
             _category.Left = margin;
             _category.Top = y;
             _category.Width = contentWidth;
+            _category.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _category.DropDownStyle = ComboBoxStyle.DropDownList;
             _category.TabIndex = 3;
             _category.SelectionChangeCommitted += OnCategoryCommitted;
             _category.Enabled = !_lockCategory;
-            Controls.Add(_category);
+            _header.Controls.Add(_category);
             BindCategories();
-            y += _category.Height + fieldGap + 8;
+            y += _category.Height + fieldGap;
+            _headerHeightWithoutSleeve = y;
 
-            var save = new ThmsButton { Text = "Save", TabIndex = 4 };
-            save.Click += OnSave;
-            var cancel = new ThmsButton { Text = "Cancel", TabIndex = 5 };
-            cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
-            Controls.Add(save);
-            Controls.Add(cancel);
-            var cancelWidth = Math.Max(cancel.Width, cancel.PreferredSize.Width);
-            var saveWidth = Math.Max(save.Width, save.PreferredSize.Width);
-            save.Top = y;
-            cancel.Top = y;
-            cancel.Left = margin + contentWidth - cancelWidth;
-            save.Left = cancel.Left - saveWidth - 12;
-            ClientSize = new Size(margin + contentWidth + margin, y + save.Height + margin);
-            AcceptButton = save;
-            CancelButton = cancel;
+            if (_sleeve is not null)
+            {
+                _sleeveLabel = FieldLabel("Applies to");
+                _sleeveLabel.Left = margin;
+                _sleeveLabel.Top = y;
+                _header.Controls.Add(_sleeveLabel);
+                y += _sleeveLabel.Height + labelGap;
+                _sleeve.Left = margin;
+                _sleeve.Top = y;
+                _sleeve.TabIndex = 4;
+                _header.Controls.Add(_sleeve);
+                y += _sleeve.Height + fieldGap;
+            }
+
+            _headerHeightWithSleeve = y;
+            _header.Height = _sleeve is not null && !_displaySplit
+                ? _headerHeightWithSleeve
+                : _headerHeightWithoutSleeve;
+            _header.Dock = DockStyle.Fill;
+            if (_sleeve is not null)
+            {
+                _sleeve.Visible = !_displaySplit;
+                _sleeveLabel!.Visible = !_displaySplit;
+            }
+
+            _save.Click += OnSave;
+            _cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
+            _footer.Controls.Add(_save);
+            _footer.Controls.Add(_cancel);
+            _footer.Height = 12 + Math.Max(_save.PreferredSize.Height, _cancel.PreferredSize.Height) + 16;
+            _footer.Dock = DockStyle.Fill;
+            _footer.Resize += (_, _) => PlaceButtons();
+
+            _layout.Dock = DockStyle.Fill;
+            _layout.ColumnCount = 1;
+            _layout.RowCount = 3;
+            _layout.GrowStyle = TableLayoutPanelGrowStyle.FixedSize;
+            _layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            _layout.RowStyles.Add(new RowStyle(SizeType.Absolute, _header.Height));
+            _layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0F));
+            _layout.RowStyles.Add(new RowStyle(SizeType.Absolute, _footer.Height));
+            _layout.Controls.Add(_header, 0, 0);
+            _layout.Controls.Add(_splits, 0, 1);
+            _layout.Controls.Add(_footer, 0, 2);
+            Controls.Add(_layout);
+
+            _compactClientSize = new Size(margin + contentWidth + margin, _headerHeightWithSleeve + _footer.Height);
+            ClientSize = _compactClientSize;
+            PlaceButtons();
+            AcceptButton = _save;
+            CancelButton = _cancel;
             ActiveControl = _description;
+            _amount.ValueChanged += (_, _) => _splits.ParentAmount = _amount.Value;
+
+            if (_displaySplit)
+                ShowSplits();
+        }
+
+        public void ApplyTo(
+            AccountActivityOrchestrator activity,
+            TransactionOrchestrator transactions,
+            BaseTransaction parent,
+            decimal ledgerAmount,
+            MortgageSleeve? sleeve)
+        {
+            List<SplitTransactionRow> rows = [];
+            if (HasPendingSplits)
+            {
+                rows = PendingSplits.Select(split => split.Clone()).ToList();
+                SplitTransactionValidator.Validate(ledgerAmount, rows);
+            }
+
+            var removedSplits = parent.HasSplits && !HasPendingSplits
+                ? parent.Splits.Select(split => split.Clone()).ToList()
+                : null;
+            if (removedSplits is not null)
+                transactions.ClearSplits(parent.Id);
+
+            try
+            {
+                activity.UpdateLedgerEntry(
+                    parent.Id,
+                    Date,
+                    ledgerAmount,
+                    Description,
+                    HasPendingSplits ? parent.CategoryId : CategoryId,
+                    sleeve,
+                    preserveSplits: HasPendingSplits);
+            }
+            catch
+            {
+                if (removedSplits is { Count: > 0 })
+                    transactions.ApplySplits(parent.Id, removedSplits);
+                throw;
+            }
+
+            if (!HasPendingSplits)
+                return;
+
+            if (!transactions.TryApplyAsWholeTransfer(parent.Id, rows))
+                transactions.ApplySplits(parent.Id, rows);
         }
 
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
             BindCategories();
+            PlaceButtons();
             _description.Focus();
+        }
+
+        private void PlaceButtons()
+        {
+            var width = _footer.ClientSize.Width > 0 ? _footer.ClientSize.Width : _compactClientSize.Width;
+            var cancelWidth = Math.Max(_cancel.Width, _cancel.PreferredSize.Width);
+            var saveWidth = Math.Max(_save.Width, _save.PreferredSize.Width);
+            _cancel.Top = 12;
+            _save.Top = 12;
+            _cancel.Left = width - 24 - cancelWidth;
+            _save.Left = _cancel.Left - saveWidth - 12;
         }
 
         private void BindCategories()
@@ -230,7 +357,7 @@ namespace THMS.UI.WinForms.Controls
             switch (item.Action)
             {
                 case CategoryListAction.Split:
-                    BeginInvoke(EditSplits);
+                    BeginInvoke(ShowSplits);
                     break;
                 case CategoryListAction.NewCategory:
                     BeginInvoke(CreateCategory);
@@ -239,36 +366,66 @@ namespace THMS.UI.WinForms.Controls
                     BeginInvoke(ManageCategories);
                     break;
                 default:
-                    _displaySplit = false;
-                    HasPendingSplits = false;
-                    _pendingSplits = [];
-                    _categoryId = item.CategoryId;
-                    _amount.Enabled = !_lockAmount;
+                    LeaveSplitMode(item.CategoryId);
                     break;
             }
         }
 
-        private void EditSplits()
+        private void ShowSplits()
         {
-            var hadSplits = HasPendingSplits;
-            var seed = hadSplits ? _pendingSplits : _existingSplits;
-            using var editor = new SplitTransactionEditor(
-                _description.Text.Trim(),
-                _amount.Value,
-                seed,
-                _categories.Where(category => category.IsActive).ToList(),
-                _accounts);
-            if (editor.ShowDialog(this) != DialogResult.OK)
+            _splits.ParentAmount = _amount.Value;
+            if (!_splits.HasRows)
+                _splits.LoadRows(_pendingSplits.Count > 0 ? _pendingSplits : _existingSplits);
+            _displaySplit = true;
+            _amount.Enabled = !_lockAmount;
+            ApplySplitLayout(true);
+        }
+
+        private void LeaveSplitMode(Guid? categoryId)
+        {
+            _displaySplit = false;
+            HasPendingSplits = false;
+            _pendingSplits = [];
+            _categoryId = categoryId;
+            _amount.Enabled = !_lockAmount;
+            ApplySplitLayout(false);
+        }
+
+        private void ApplySplitLayout(bool show)
+        {
+            _layout.RowStyles[1] = show
+                ? new RowStyle(SizeType.Percent, 100F)
+                : new RowStyle(SizeType.Absolute, 0F);
+            _splits.Visible = show;
+            if (_sleeve is not null)
             {
-                BindCategories();
-                return;
+                _sleeve.Visible = !show;
+                _sleeveLabel!.Visible = !show;
             }
 
-            _pendingSplits = editor.Result;
-            HasPendingSplits = _pendingSplits.Count > 0;
-            _displaySplit = HasPendingSplits;
-            _amount.Enabled = !_lockAmount && !HasPendingSplits;
-            BindCategories();
+            _header.Height = _sleeve is not null && !show
+                ? _headerHeightWithSleeve
+                : _headerHeightWithoutSleeve;
+            _layout.RowStyles[0].Height = _header.Height;
+
+            if (show)
+            {
+                FormBorderStyle = FormBorderStyle.Sizable;
+                MaximizeBox = true;
+                MinimumSize = new Size(980, 560);
+                MaximumSize = Size.Empty;
+                ClientSize = new Size(Math.Max(ClientSize.Width, 1100), Math.Max(ClientSize.Height, 680));
+            }
+            else
+            {
+                MaximizeBox = false;
+                MinimumSize = Size.Empty;
+                MaximumSize = Size.Empty;
+                FormBorderStyle = FormBorderStyle.FixedDialog;
+                ClientSize = _compactClientSize;
+            }
+
+            PlaceButtons();
         }
 
         private void CreateCategory()
@@ -280,11 +437,7 @@ namespace THMS.UI.WinForms.Controls
                 return;
             }
 
-            _displaySplit = false;
-            HasPendingSplits = false;
-            _pendingSplits = [];
-            _categoryId = editor.CreatedCategory.Id;
-            _amount.Enabled = !_lockAmount;
+            LeaveSplitMode(editor.CreatedCategory.Id);
             ReloadCategories();
         }
 
@@ -307,6 +460,7 @@ namespace THMS.UI.WinForms.Controls
             }
 
             _categories = categories;
+            _splits.SetCategories(categories);
             BindCategories();
         }
 
@@ -321,6 +475,28 @@ namespace THMS.UI.WinForms.Controls
                 return;
             }
 
+            if (_displaySplit)
+            {
+                try
+                {
+                    _splits.EndEdit();
+                    var rows = _splits.ToSplitRows();
+                    SplitTransactionValidator.Validate(_amount.Value, rows);
+                    _pendingSplits = rows;
+                    HasPendingSplits = true;
+                }
+                catch (InvalidOperationException ex)
+                {
+                    ExceptionDialog.Show(this, Text, ex, icon: MessageBoxIcon.Information);
+                    return;
+                }
+            }
+            else
+            {
+                HasPendingSplits = false;
+                _pendingSplits = [];
+            }
+
             Amount = _amount.Value;
             Date = _date.Value.Date;
             Description = _description.Text.Trim();
@@ -330,6 +506,11 @@ namespace THMS.UI.WinForms.Controls
                     : _category.SelectedItem is CategoryListItem { Action: CategoryListAction.None, CategoryId: Guid id }
                         ? id
                         : _categoryId);
+            MortgageSleeve = _chooseMortgageSleeve && !HasPendingSplits && _sleeve?.SelectedIndex == 1
+                ? MortgageSleeve.Escrow
+                : _chooseMortgageSleeve && !HasPendingSplits
+                    ? MortgageSleeve.Loan
+                    : MortgageSleeve.None;
             if (_requireCategory && CategoryId is null)
             {
                 MessageBox.Show(this, "A category is required.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);

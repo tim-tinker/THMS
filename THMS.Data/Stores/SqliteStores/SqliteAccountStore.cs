@@ -112,6 +112,7 @@ namespace THMS.Data.Stores.SqliteStores
             account.WebsiteUrl = baseInfo.WebsiteUrl;
             account.AutoPay = baseInfo.AutoPay;
             account.AutoPayFromAccountId = baseInfo.AutoPayFromAccountId;
+            account.LastPaymentCategoryId = baseInfo.LastPaymentCategoryId;
             account.ExternalLink = externalLink;
             return account;
         }
@@ -245,6 +246,7 @@ namespace THMS.Data.Stores.SqliteStores
             return new MortgageAccount
             {
                 Principal = details.Value.Principal,
+                EscrowBalance = details.Value.EscrowBalance,
                 InterestRate = details.Value.InterestRate,
                 TermMonths = details.Value.TermMonths,
                 NextPaymentDate = details.Value.NextPaymentDate,

@@ -19,6 +19,7 @@ namespace THMS.Data.Stores.SqlTables
                 );";
             cmd.ExecuteNonQuery();
             EnsureColumn(conn, "SecuredAssetId", "TEXT");
+            EnsureColumn(conn, "EscrowBalance", "REAL NOT NULL DEFAULT 0");
         }
 
         public void Upsert(SqliteConnection conn, MortgageAccount account)
@@ -26,18 +27,20 @@ namespace THMS.Data.Stores.SqlTables
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
                 INSERT INTO MortgageAccounts
-                (AccountId, Principal, InterestRate, TermMonths, NextPaymentDate, SecuredAssetId)
+                (AccountId, Principal, InterestRate, TermMonths, NextPaymentDate, SecuredAssetId, EscrowBalance)
                 VALUES
-                (@AccountId, @Principal, @InterestRate, @TermMonths, @NextPaymentDate, @SecuredAssetId)
+                (@AccountId, @Principal, @InterestRate, @TermMonths, @NextPaymentDate, @SecuredAssetId, @EscrowBalance)
                 ON CONFLICT(AccountId) DO UPDATE SET
                     Principal = excluded.Principal,
                     InterestRate = excluded.InterestRate,
                     TermMonths = excluded.TermMonths,
                     NextPaymentDate = excluded.NextPaymentDate,
-                    SecuredAssetId = excluded.SecuredAssetId;";
+                    SecuredAssetId = excluded.SecuredAssetId,
+                    EscrowBalance = excluded.EscrowBalance;";
 
             cmd.Parameters.AddWithValue("@AccountId", account.Id.ToString());
             cmd.Parameters.AddWithValue("@Principal", account.Principal);
+            cmd.Parameters.AddWithValue("@EscrowBalance", account.EscrowBalance);
             cmd.Parameters.AddWithValue("@InterestRate", account.InterestRate);
             cmd.Parameters.AddWithValue("@TermMonths", account.TermMonths);
             cmd.Parameters.AddWithValue("@NextPaymentDate", account.NextPaymentDate);
@@ -45,12 +48,12 @@ namespace THMS.Data.Stores.SqlTables
             cmd.ExecuteNonQuery();
         }
 
-        public (decimal Principal, decimal InterestRate, int TermMonths, DateTime NextPaymentDate, Guid? SecuredAssetId)?
+        public (decimal Principal, decimal InterestRate, int TermMonths, DateTime NextPaymentDate, Guid? SecuredAssetId, decimal EscrowBalance)?
             Get(SqliteConnection conn, Guid id)
         {
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
-                SELECT Principal, InterestRate, TermMonths, NextPaymentDate, SecuredAssetId
+                SELECT Principal, InterestRate, TermMonths, NextPaymentDate, SecuredAssetId, EscrowBalance
                 FROM MortgageAccounts
                 WHERE AccountId = @AccountId;";
             cmd.Parameters.AddWithValue("@AccountId", id.ToString());
@@ -64,7 +67,8 @@ namespace THMS.Data.Stores.SqlTables
                 (decimal)(double)reader.GetDouble(1),
                 reader.GetInt32(2),
                 reader.GetDateTime(3),
-                ReadGuid(reader, 4)
+                ReadGuid(reader, 4),
+                reader.IsDBNull(5) ? 0m : (decimal)(double)reader.GetDouble(5)
             );
         }
 

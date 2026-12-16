@@ -22,6 +22,7 @@ namespace THMS.Data.Stores
         decimal SumPostedAmountsBefore(Guid accountId, DateTime before);
         decimal SumPostedAmountsAfter(Guid accountId, DateTime after);
         decimal SumIncomingTransferSplitAmounts(Guid accountId, DateTime? beforeExclusive = null, DateTime? afterExclusive = null);
+        decimal SumIncomingEscrowSplitAmounts(Guid accountId, DateTime? beforeExclusive = null, DateTime? afterExclusive = null);
         DateTime? GetLatestPostedTransactionDate(Guid accountId);
         IEnumerable<PostedTransaction> GetPostedTransactionsIncomingTo(Guid accountId, DateTime start, DateTime end);
         IEnumerable<PostedTransaction> GetUnreconciledPostedTransactions(Guid accountId);

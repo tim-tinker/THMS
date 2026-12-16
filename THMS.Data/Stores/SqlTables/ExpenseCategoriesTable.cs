@@ -113,14 +113,35 @@ namespace THMS.Data.Stores.SqlTables
         {
             EnsureRetiredDefaults(conn);
             var retired = RetiredDefaultIds(conn);
+            var namedTransfer = FindNamedTransfer(conn);
             foreach (var category in DefaultExpenseCategories.All)
             {
                 if (retired.Contains(category.Id) || GetById(conn, category.Id) is not null)
                     continue;
+                if (category.Id == DefaultExpenseCategories.TransferId
+                    && namedTransfer is not null
+                    && namedTransfer.Id != category.Id)
+                    continue;
 
                 AddIfMissing(conn, category);
             }
+
+            namedTransfer = FindNamedTransfer(conn);
+            if (namedTransfer is { Role: null })
+            {
+                namedTransfer.Role = CategoryRole.Transfer;
+                Update(conn, namedTransfer);
+            }
         }
+
+        private ExpenseCategory? FindNamedTransfer(SqliteConnection conn) =>
+            GetAll(conn, includeInactive: true)
+                .Where(category => string.Equals(
+                    category.Name.Trim(),
+                    DefaultExpenseCategories.Transfer,
+                    StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(category => category.IsActive)
+                .FirstOrDefault();
 
         private static void EnsureRetiredDefaults(SqliteConnection conn)
         {

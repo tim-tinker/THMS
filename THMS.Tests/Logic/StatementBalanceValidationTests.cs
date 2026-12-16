@@ -86,6 +86,66 @@ namespace THMS.Tests.Logic
             Assert.That(validation.Difference, Is.EqualTo(-100m));
         }
 
+        [Test]
+        public void Build_SplitsAMortgageStatementIntoLoanAndEscrow()
+        {
+            var account = new MortgageAccount { Name = "House" };
+            var previous = new MortgageStatement
+            {
+                StatementDate = new DateTime(2026, 4, 3),
+                StatementBalance = -48084.98m,
+                EscrowBalance = 800m
+            };
+            var statement = new MortgageStatement
+            {
+                StatementDate = new DateTime(2026, 5, 5),
+                StatementBalance = -46395.08m,
+                EscrowBalance = 2252.10m
+            };
+            var payment = new UnifiedTransactionView
+            {
+                Id = Guid.NewGuid(),
+                Date = new DateTime(2026, 5, 1),
+                Description = "ROUNDPOINT MTG PAYMENTS",
+                Amount = 1805.10m,
+                LoanAmount = 1805.10m,
+                EscrowAmount = 1452.10m
+            };
+            var interest = new UnifiedTransactionView
+            {
+                Id = Guid.NewGuid(),
+                Date = new DateTime(2026, 5, 1),
+                Description = "Mortgage Interest",
+                Amount = -115.20m,
+                LoanAmount = -115.20m
+            };
+            var tax = new UnifiedTransactionView
+            {
+                Id = Guid.NewGuid(),
+                Date = new DateTime(2026, 4, 20),
+                Description = "County tax",
+                Amount = -400m,
+                EscrowAmount = -400m
+            };
+
+            var loan = StatementBalanceValidation.Build(account, statement, previous, [payment, interest, tax]);
+            var escrow = StatementBalanceValidation.BuildEscrow(account, statement, previous, [payment, interest, tax]);
+
+            Assert.That(loan.Rows.Select(row => row.Description), Is.EqualTo(new[] { "ROUNDPOINT MTG PAYMENTS", "Mortgage Interest" }));
+            Assert.That(loan.EndingBalance, Is.EqualTo(-46395.08m));
+            Assert.That(loan.Difference, Is.EqualTo(0m));
+            Assert.That(escrow, Is.Not.Null);
+            Assert.That(escrow!.OpeningBalance, Is.EqualTo(800m));
+            Assert.That(escrow.Rows.Select(row => (row.Description, row.Amount)), Is.EqualTo(new[]
+            {
+                ("County tax", -400m),
+                ("ROUNDPOINT MTG PAYMENTS", 1452.10m)
+            }));
+            Assert.That(escrow.EndingBalance, Is.EqualTo(1852.10m));
+            Assert.That(escrow.StatementBalance, Is.EqualTo(2252.10m));
+            Assert.That(escrow.Difference, Is.EqualTo(-400m));
+        }
+
         private static UnifiedTransactionView Transaction(DateTime date, decimal amount, string description) => new()
         {
             Id = Guid.NewGuid(),

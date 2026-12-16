@@ -2,6 +2,7 @@ using THMS.Data.Stores;
 using THMS.Domain.Finance.Accounts;
 using THMS.Domain.Finance.Planning;
 using THMS.Domain.Finance.Transactions;
+using THMS.Logic.Finance.Transactions;
 using THMS.Logic.Orchestrators;
 using THMS.Logic.Orchestrators.Finance;
 using THMS.Logic.ViewModels.Finance;
@@ -159,6 +160,126 @@ namespace THMS.Tests.Logic
             Assert.That(choices[0].Name, Is.EqualTo(""));
             Assert.That(choices.Any(c => c.Id == checking.Id && c.Name == checking.Name), Is.True);
             Assert.That(choices.Any(c => c.Id == card.Id), Is.True);
+        }
+
+        [Test]
+        public void PayFrom_IncludesMortgageEscrowForAnUntrackedBill()
+        {
+            var mortgage = new MortgageAccount { Name = "RoundPoint", Type = AccountType.Mortgage };
+            var tax = new UntrackedAccount { Name = "County", Type = AccountType.Tax };
+            var card = new CreditAccount { Name = "Card", Type = AccountType.CreditCard };
+
+            Assert.That(PayFromChoice.IsFundingSource(tax, mortgage), Is.True);
+            Assert.That(PayFromChoice.DisplayName(mortgage), Is.EqualTo("RoundPoint escrow"));
+            Assert.That(PayFromChoice.IsFundingSource(card, mortgage), Is.False);
+            Assert.That(PayFromChoice.IsFundingSource(tax, tax), Is.False);
+        }
+
+        [Test]
+        public void GetEscrowProjection_KeepsLoanAndEscrowOnSeparateBalances()
+        {
+            var accounts = new InMemoryAccountDataStore();
+            var transactions = new InMemoryTransactionDataStore();
+            var statements = new InMemoryAccountStatementDataStore();
+            var mortgage = new MortgageAccount
+            {
+                Name = "RoundPoint",
+                Type = AccountType.Mortgage,
+                Principal = -100000m,
+                EscrowBalance = 2000m
+            };
+            var checking = new BankAccount { Name = "Checking", Type = AccountType.Checking };
+            var tax = new UntrackedAccount { Name = "County", Type = AccountType.Tax };
+            var insurance = new UntrackedAccount { Name = "Hazard", Type = AccountType.Insurance };
+            accounts.UpsertAccount(mortgage);
+            accounts.UpsertAccount(checking);
+            accounts.UpsertAccount(tax);
+            accounts.UpsertAccount(insurance);
+            statements.Save(new MortgageStatement
+            {
+                AccountId = mortgage.Id,
+                StatementDate = new DateTime(2026, 1, 5),
+                StatementBalance = -100000m,
+                EscrowBalance = 1800m,
+                DueDate = new DateTime(2026, 2, 1),
+                AmountDue = 2000m
+            });
+            transactions.AddPostedTransferTransaction(new PostedTransferTransaction
+            {
+                AccountId = mortgage.Id,
+                FromAccountId = mortgage.Id,
+                ToAccountId = tax.Id,
+                Date = new DateTime(2026, 1, 20),
+                Amount = -100m,
+                Description = "Posted tax",
+                MortgageSleeve = MortgageSleeve.Escrow,
+                ImportedStatus = ImportedStatus.Matched
+            });
+            transactions.AddFutureSingleTransaction(new FutureSingleTransaction
+            {
+                AccountId = checking.Id,
+                Date = new DateTime(2026, 2, 1),
+                Amount = -2000m,
+                Description = "Mortgage payment",
+                Status = ExpectedStatus.Scheduled,
+                Splits = MortgagePayment.Build(-2000m, checking.Id, mortgage.Id,
+                [
+                    new MortgagePaymentPart(MortgageSleeve.Loan, 1500m),
+                    new MortgagePaymentPart(MortgageSleeve.Escrow, 500m)
+                ])
+            });
+            transactions.AddFutureSingleTransaction(new FutureSingleTransaction
+            {
+                AccountId = mortgage.Id,
+                Date = new DateTime(2026, 2, 1),
+                Amount = -80m,
+                Description = "Interest",
+                MortgageSleeve = MortgageSleeve.Loan,
+                Status = ExpectedStatus.Scheduled
+            });
+            transactions.AddFutureTransferTransaction(new FutureTransferTransaction
+            {
+                FromAccountId = mortgage.Id,
+                ToAccountId = tax.Id,
+                Date = new DateTime(2026, 2, 15),
+                Amount = 400m,
+                Description = "County tax",
+                Status = ExpectedStatus.Scheduled
+            });
+            transactions.AddRecurringTransferRule(new RecurringTransferRule
+            {
+                FromAccountId = mortgage.Id,
+                ToAccountId = insurance.Id,
+                Amount = 120m,
+                Description = "Insurance",
+                Frequency = RecurrenceFrequency.Monthly,
+                NextOccurrence = new DateTime(2026, 2, 20),
+                IsActive = true
+            });
+
+            var orchestrator = new BillsOrchestrator(accounts, transactions, statements);
+            var asOf = new DateTime(2026, 2, 1);
+            var loan = orchestrator.GetProjection(mortgage.Id, asOf);
+            var escrow = orchestrator.GetEscrowProjection(mortgage.Id, asOf);
+
+            Assert.That(orchestrator.GetEscrowProjection(checking.Id, asOf), Is.Null);
+            Assert.That(loan.OpeningBalance, Is.EqualTo(-100000m));
+            Assert.That(loan.Rows.Select(row => row.Description), Does.Contain("Interest"));
+            Assert.That(loan.Rows.Select(row => row.Description), Does.Contain("Mortgage payment"));
+            Assert.That(loan.Rows.Select(row => row.Description), Does.Not.Contain("County tax"));
+            Assert.That(loan.Rows.Select(row => row.Description), Does.Not.Contain("Insurance"));
+            Assert.That(loan.Rows.Single(row => row.Description == "Mortgage payment").Amount, Is.EqualTo(1500m));
+
+            Assert.That(escrow, Is.Not.Null);
+            Assert.That(escrow!.OpeningBalance, Is.EqualTo(1700m));
+            Assert.That(escrow.Rows.Select(row => row.Description), Is.EqualTo(new[]
+            {
+                "Mortgage payment",
+                "County tax",
+                "Insurance"
+            }));
+            Assert.That(escrow.Rows.Select(row => row.Amount), Is.EqualTo(new[] { 500m, -400m, -120m }));
+            Assert.That(escrow.Rows.Select(row => row.Balance), Is.EqualTo(new[] { 2200m, 1800m, 1680m }));
         }
 
         [Test]
@@ -1051,6 +1172,55 @@ namespace THMS.Tests.Logic
             Assert.That(investmentBill.OtherAccountName, Is.EqualTo("From Checking"));
             Assert.That(investmentBill.FundingAccountId, Is.EqualTo(checking.Id));
             Assert.That(investmentBill.FundingName, Is.EqualTo("Checking"));
+        }
+
+        [Test]
+        public void PaymentActions_RememberTheChosenCategoryForTheAccount()
+        {
+            var (accounts, transactions, statements, checking, card) = SeedCheckingAndCard();
+            var orchestrator = new BillsOrchestrator(accounts, transactions, statements);
+            var next = new DateTime(2026, 10, 9);
+            var groceries = DefaultExpenseCategories.GroceriesId;
+
+            orchestrator.SavePaymentPlan(
+                card.Id, checking.Id, 200m, RecurrenceFrequency.Monthly, next, next.AddYears(1), groceries);
+
+            var plan = orchestrator.GetPaymentPlan(card.Id);
+            Assert.That(plan!.CategoryId, Is.EqualTo(groceries));
+            Assert.That(plan.TargetCategoryId, Is.EqualTo(groceries));
+            Assert.That(accounts.GetAllAccounts().Single(account => account.Id == card.Id).LastPaymentCategoryId, Is.EqualTo(groceries));
+            Assert.That(orchestrator.LastPaymentCategoryId(card.Id), Is.EqualTo(groceries));
+
+            var planned = transactions.GetAllFutureTransferTransactions()
+                .Single(item => item.Origin == ExpectedOrigin.RecurringTransfer);
+            Assert.That(planned.CategoryId, Is.EqualTo(groceries));
+            Assert.That(planned.TargetCategoryId, Is.EqualTo(groceries));
+
+            var paid = orchestrator.AddManual(card.Id, checking.Id, 50m, next, "Card payment");
+            Assert.That(paid.CategoryId, Is.EqualTo(groceries));
+            Assert.That(paid.TargetCategoryId, Is.EqualTo(groceries));
+
+            statements.Save(new CreditCardStatement
+            {
+                AccountId = card.Id,
+                StatementDate = next.AddDays(-20),
+                DueDate = next.AddDays(10),
+                StatementBalance = 400m,
+                AmountDue = 80m
+            });
+            orchestrator.DeletePaymentPlan(card.Id);
+            var restaurants = DefaultExpenseCategories.RestaurantsId;
+            var due = orchestrator.GetBills(card.Id, next).Single(row => row.Kind == BillKinds.Statement);
+            due.Pay = true;
+            due.FundingAccountId = checking.Id;
+            due.PaymentCategoryId = restaurants;
+            orchestrator.Schedule([due]);
+
+            var scheduled = transactions.GetAllFutureTransferTransactions()
+                .Single(item => item.Origin == ExpectedOrigin.StatementPay);
+            Assert.That(scheduled.CategoryId, Is.EqualTo(restaurants));
+            Assert.That(scheduled.TargetCategoryId, Is.EqualTo(restaurants));
+            Assert.That(orchestrator.LastPaymentCategoryId(card.Id), Is.EqualTo(restaurants));
         }
 
         [Test]

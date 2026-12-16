@@ -8,13 +8,33 @@ namespace THMS.Domain.Finance.Transactions
             type is SplitType.Expense or SplitType.Income or SplitType.Interest;
 
         public static bool RequiresCategory(SplitType type) =>
-            type is not SplitType.Transfer;
+            type is not SplitType.Transfer and not SplitType.Escrow;
+
+        public static bool AffectsOwedBalance(SplitTransactionRow split, Guid accountId) =>
+            IsTransferTo(split, accountId) && split.Type != SplitType.Escrow;
+
+        public static bool AffectsEscrowBalance(SplitTransactionRow split, Guid accountId) =>
+            split.Type == SplitType.Escrow && IsTransferTo(split, accountId);
 
         public static bool AmountsMatch(decimal parentAmount, IEnumerable<SplitTransactionRow> splits) =>
             Math.Abs(parentAmount - splits.Sum(s => s.Amount)) <= SumTolerance;
 
+        public static Guid? DestinationAccountId(SplitTransactionRow split)
+        {
+            if (split.ToAccountId is Guid to && to != Guid.Empty)
+                return to;
+            if (split.TransferAccountId is Guid transfer && transfer != Guid.Empty)
+                return transfer;
+            return null;
+        }
+
+        /// <summary>
+        /// The split posts its counterpart on <paramref name="accountId"/>.
+        /// Transfers do this through their destination. Any other split does too when it names that account,
+        /// such as mortgage principal paid from checking.
+        /// </summary>
         public static bool IsTransferTo(SplitTransactionRow split, Guid accountId) =>
-            split.Type == SplitType.Transfer && split.TransferAccountId == accountId;
+            accountId != Guid.Empty && DestinationAccountId(split) == accountId;
 
         public static decimal CounterpartAmount(SplitTransactionRow split) => -split.Amount;
 
@@ -46,7 +66,7 @@ namespace THMS.Domain.Finance.Transactions
             if (transaction.AccountId == accountId)
                 return transaction.Amount;
             return transaction.Splits
-                .Where(split => IsTransferTo(split, accountId))
+                .Where(split => AffectsOwedBalance(split, accountId))
                 .Sum(CounterpartAmount);
         }
 

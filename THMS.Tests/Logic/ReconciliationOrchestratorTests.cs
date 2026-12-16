@@ -1,7 +1,10 @@
 using THMS.Data.Stores;
+using THMS.Domain.Finance.Accounts;
 using THMS.Domain.Finance.Transactions;
+using THMS.Logic.Finance.Forecast;
 using THMS.Logic.Orchestrators;
 using THMS.Logic.Orchestrators.Finance;
+using THMS.Logic.ViewModels.Finance;
 
 namespace THMS.Tests.Logic
 {
@@ -385,6 +388,55 @@ namespace THMS.Tests.Logic
             Assert.That(store.GetPostedTransferTransaction(importSide.Id), Is.Null);
             Assert.That(store.GetPostedTransferTransaction(otherSide.Id), Is.Null);
             Assert.That(orchestrator.GetUnreconciled(account), Is.Empty);
+        }
+
+        [Test]
+        public void PostExpected_TaxPaidFromAMortgageReducesEscrowAndLeavesTheLoan()
+        {
+            var transactions = new InMemoryTransactionDataStore();
+            var accounts = new InMemoryAccountDataStore();
+            var mortgage = new MortgageAccount
+            {
+                Name = "RoundPoint",
+                Type = AccountType.Mortgage,
+                Principal = -100000m,
+                EscrowBalance = 2000m
+            };
+            var tax = new UntrackedAccount { Name = "County", Type = AccountType.Tax };
+            accounts.UpsertAccount(mortgage);
+            accounts.UpsertAccount(tax);
+            var checking = new BankAccount { Name = "Checking", Type = AccountType.Checking };
+            accounts.UpsertAccount(checking);
+
+            var choices = new BillsOrchestrator(accounts, transactions, new InMemoryAccountStatementDataStore())
+                .GetPayFromChoices();
+            Assert.That(choices.Single(choice => choice.Id == mortgage.Id).Name, Is.EqualTo("RoundPoint escrow"));
+            Assert.That(choices.Single(choice => choice.Id == checking.Id).Name, Is.EqualTo("Checking"));
+
+            var expected = new FutureTransferTransaction
+            {
+                FromAccountId = mortgage.Id,
+                ToAccountId = tax.Id,
+                Amount = 400m,
+                Date = new DateTime(2026, 2, 2),
+                Description = "County tax",
+                Origin = ExpectedOrigin.StatementPay,
+                Status = ExpectedStatus.Scheduled
+            };
+            transactions.AddFutureTransferTransaction(expected);
+
+            var asOf = new DateTime(2026, 2, 1);
+            var scheduled = AccountBalanceProjection.Build(mortgage, [], transactions, asOf);
+            Assert.That(scheduled.Rows.Select(row => row.Description), Does.Not.Contain("County tax"));
+
+            var posted = new ReconciliationOrchestrator(transactions, accounts: accounts).PostExpected(expected.Id);
+            var escrowSide = posted.OfType<PostedTransferTransaction>().Single(row => row.AccountId == mortgage.Id);
+            Assert.That(escrowSide.Amount, Is.EqualTo(-400m));
+            Assert.That(escrowSide.MortgageSleeve, Is.EqualTo(MortgageSleeve.Escrow));
+
+            var activity = new TransactionOrchestrator(transactions);
+            Assert.That(activity.SumEscrowActivity(mortgage.Id, null), Is.EqualTo(-400m));
+            Assert.That(activity.SumLoanActivity(mortgage.Id, null), Is.EqualTo(0m));
         }
     }
 }

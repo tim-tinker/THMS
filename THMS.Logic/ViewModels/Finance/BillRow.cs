@@ -25,6 +25,7 @@ namespace THMS.Logic.ViewModels.Finance
         public string Status { get; set; } = BillStatuses.Due;
         public string Notes { get; set; } = "";
         public Guid? StatementId { get; set; }
+        public Guid? PaymentCategoryId { get; set; }
     }
 
     public sealed class PayFromChoice
@@ -34,8 +35,20 @@ namespace THMS.Logic.ViewModels.Finance
         public Guid Id { get; init; }
         public string Name { get; init; } = "";
 
+        public static string DisplayName(Account account) =>
+            account is MortgageAccount ? $"{account.Name} escrow" : account.Name;
+
         public static PayFromChoice From(Account account) =>
-            new() { Id = account.Id, Name = account.Name };
+            new() { Id = account.Id, Name = DisplayName(account) };
+
+        public static bool IsFundingSource(Account destination, Account source)
+        {
+            if (source.Id == destination.Id)
+                return false;
+            return destination is CreditAccount or LoanAccount or MortgageAccount
+                ? source is BankAccount
+                : source is BankAccount or CreditAccount or MortgageAccount;
+        }
     }
 
     public static class BillStatuses

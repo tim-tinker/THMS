@@ -19,13 +19,15 @@ namespace THMS.Data.Stores.SqlTables
                     ClassType TEXT NOT NULL,
                     WebsiteUrl TEXT NOT NULL DEFAULT '',
                     AutoPay INTEGER NOT NULL DEFAULT 0,
-                    AutoPayFromAccountId TEXT
+                    AutoPayFromAccountId TEXT,
+                    LastPaymentCategoryId TEXT
                 );";
             cmd.ExecuteNonQuery();
 
             EnsureColumn(conn, "WebsiteUrl", "TEXT NOT NULL DEFAULT ''");
             EnsureColumn(conn, "AutoPay", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(conn, "AutoPayFromAccountId", "TEXT");
+            EnsureColumn(conn, "LastPaymentCategoryId", "TEXT");
         }
 
         public void Upsert(SqliteConnection conn, Account account)
@@ -34,10 +36,10 @@ namespace THMS.Data.Stores.SqlTables
             cmd.CommandText = @"
                 INSERT INTO Accounts
                     (Id, Name, Institution, AccountNumber, Type, BalanceAsOf, ClassType,
-                     WebsiteUrl, AutoPay, AutoPayFromAccountId)
+                     WebsiteUrl, AutoPay, AutoPayFromAccountId, LastPaymentCategoryId)
                 VALUES
                     (@Id, @Name, @Institution, @AccountNumber, @Type, @BalanceAsOf, @ClassType,
-                     @WebsiteUrl, @AutoPay, @AutoPayFromAccountId)
+                     @WebsiteUrl, @AutoPay, @AutoPayFromAccountId, @LastPaymentCategoryId)
                 ON CONFLICT(Id) DO UPDATE SET
                     Name = excluded.Name,
                     Institution = excluded.Institution,
@@ -47,7 +49,8 @@ namespace THMS.Data.Stores.SqlTables
                     ClassType = excluded.ClassType,
                     WebsiteUrl = excluded.WebsiteUrl,
                     AutoPay = excluded.AutoPay,
-                    AutoPayFromAccountId = excluded.AutoPayFromAccountId;";
+                    AutoPayFromAccountId = excluded.AutoPayFromAccountId,
+                    LastPaymentCategoryId = excluded.LastPaymentCategoryId;";
 
             cmd.Parameters.AddWithValue("@Id", account.Id.ToString());
             cmd.Parameters.AddWithValue("@Name", account.Name);
@@ -62,6 +65,11 @@ namespace THMS.Data.Stores.SqlTables
                 "@AutoPayFromAccountId",
                 account.AutoPayFromAccountId is Guid funding && funding != Guid.Empty
                     ? funding.ToString()
+                    : DBNull.Value);
+            cmd.Parameters.AddWithValue(
+                "@LastPaymentCategoryId",
+                account.LastPaymentCategoryId is Guid category && category != Guid.Empty
+                    ? category.ToString()
                     : DBNull.Value);
 
             cmd.ExecuteNonQuery();
@@ -85,7 +93,7 @@ namespace THMS.Data.Stores.SqlTables
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
                 SELECT Name, Institution, AccountNumber, Type, BalanceAsOf, ClassType,
-                       WebsiteUrl, AutoPay, AutoPayFromAccountId
+                       WebsiteUrl, AutoPay, AutoPayFromAccountId, LastPaymentCategoryId
                 FROM Accounts
                 WHERE Id = @Id;";
             cmd.Parameters.AddWithValue("@Id", id.ToString());
@@ -97,6 +105,9 @@ namespace THMS.Data.Stores.SqlTables
             Guid? autoPayFrom = null;
             if (!reader.IsDBNull(8) && Guid.TryParse(reader.GetString(8), out var funding))
                 autoPayFrom = funding;
+            Guid? lastPaymentCategory = null;
+            if (!reader.IsDBNull(9) && Guid.TryParse(reader.GetString(9), out var category))
+                lastPaymentCategory = category;
 
             return new AccountBase(
                 reader.GetString(0),
@@ -107,7 +118,8 @@ namespace THMS.Data.Stores.SqlTables
                 reader.GetString(5),
                 reader.IsDBNull(6) ? "" : reader.GetString(6),
                 !reader.IsDBNull(7) && reader.GetInt32(7) != 0,
-                autoPayFrom);
+                autoPayFrom,
+                lastPaymentCategory);
         }
 
         public IEnumerable<Guid> GetAllIds(SqliteConnection conn)
@@ -163,6 +175,7 @@ namespace THMS.Data.Stores.SqlTables
             string ClassType,
             string WebsiteUrl,
             bool AutoPay,
-            Guid? AutoPayFromAccountId);
+            Guid? AutoPayFromAccountId,
+            Guid? LastPaymentCategoryId);
     }
 }

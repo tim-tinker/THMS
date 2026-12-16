@@ -744,8 +744,8 @@ namespace THMS.UI.WinForms.Controls
                         rows.Add(StatementRow("Interest Rate", ValueLabel(Percent(loan.InterestRate))));
                     break;
                 case StatementType.Mortgage:
-                    rows.Add(StatementRow("Outstanding Principal", numStatementBalance!, bold: true));
-                    rows.Add(StatementRow("Escrow Balance", numEscrowBalance!));
+                    rows.Add(StatementRow("Statement loan balance", numStatementBalance!, bold: true));
+                    rows.Add(StatementRow("Statement escrow", numEscrowBalance!));
                     if ((SelectedAccount() ?? _lockedAccount) is MortgageAccount mortgage)
                         rows.Add(StatementRow("Interest Rate", ValueLabel(Percent(mortgage.InterestRate))));
                     break;
@@ -1388,7 +1388,8 @@ namespace THMS.UI.WinForms.Controls
             var transactions = _orchestrator.GetPostedTransactionViews(account.Id)
                 .Where(view => view.Date.Date >= start && view.Date.Date <= end);
             var validation = StatementBalanceValidation.Build(account, statement, previous, transactions);
-            using var dialog = new StatementValidationDialog(account.Name, validation);
+            var escrow = StatementBalanceValidation.BuildEscrow(account, statement, previous, transactions);
+            using var dialog = new StatementValidationDialog(account.Name, validation, escrow);
             dialog.ShowDialog(this);
         }
 

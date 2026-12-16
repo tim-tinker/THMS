@@ -18,6 +18,13 @@ namespace THMS.Logic.Finance.Transactions
 
             foreach (var split in splits)
             {
+                if (split.Type == SplitType.Escrow)
+                {
+                    if (SplitTransactionMath.DestinationAccountId(split) is null)
+                        throw new InvalidOperationException("Escrow splits require the mortgage account.");
+                    continue;
+                }
+
                 if (split.Type == SplitType.Transfer)
                 {
                     if (split.FromAccountId is not Guid fromId || fromId == Guid.Empty

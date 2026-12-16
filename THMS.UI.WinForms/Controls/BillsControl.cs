@@ -518,6 +518,8 @@ namespace THMS.UI.WinForms.Controls
         private void OnPost(BillRow row)
         {
             EndEdit();
+            if (row.IntentId is null && row.Source == PaymentIntentSource.Statement && !TryChoosePaymentCategory(row))
+                return;
             try
             {
                 _orchestrator.Post(row);
@@ -534,6 +536,8 @@ namespace THMS.UI.WinForms.Controls
         private void OnPay(BillRow row)
         {
             EndEdit();
+            if (!TryChoosePaymentCategory(row))
+                return;
             try
             {
                 row.Pay = true;
@@ -545,6 +549,22 @@ namespace THMS.UI.WinForms.Controls
             {
                 ExceptionDialog.Show(FindForm(), "Pay", ex);
             }
+        }
+
+        private bool TryChoosePaymentCategory(BillRow row)
+        {
+            if (row.Source != PaymentIntentSource.Statement)
+                return true;
+
+            using var dialog = new PaymentCategoryDialog(
+                row.DestinationName,
+                _orchestrator.GetCategories(),
+                _orchestrator.LastPaymentCategoryId(row.DestinationAccountId));
+            if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
+                return false;
+
+            row.PaymentCategoryId = dialog.CategoryId;
+            return true;
         }
 
         private void OnUnschedule(BillRow row)
@@ -621,7 +641,8 @@ namespace THMS.UI.WinForms.Controls
 
             var account = _orchestrator.GetAccounts().FirstOrDefault(item => item.Id == accountId);
             var projection = _orchestrator.GetProjection(accountId);
-            using var dialog = new BalanceProjectionDialog(account?.Name ?? "Account", projection);
+            var escrow = account is MortgageAccount ? _orchestrator.GetEscrowProjection(accountId) : null;
+            using var dialog = new BalanceProjectionDialog(account?.Name ?? "Account", projection, escrow);
             dialog.ShowDialog(FindForm());
         }
 
@@ -747,14 +768,19 @@ namespace THMS.UI.WinForms.Controls
                     categories.Add(current);
             }
 
-            var hint = parent switch
-            {
-                FutureTransferTransaction => "Amount is the size of the transfer.",
-                _ => "Negative amounts leave this account. Positive amounts are deposits."
-            };
-            if (parent.HasSplits)
-                hint += " Amount and category are changed from Split Transaction.";
-
+            var accounts = new AccountOrchestrator().GetAllAccounts().ToList();
+            var account = parent is BaseSingleAccountTransaction single
+                ? accounts.FirstOrDefault(item => item.Id == single.AccountId)
+                : null;
+            var mortgageEntry = account is MortgageAccount && !parent.HasSplits;
+            var hint = mortgageEntry
+                ? "Interest is a negative amount on the loan. Tax and insurance are a negative amount on escrow."
+                : parent switch
+                {
+                    FutureTransferTransaction => "Amount is the size of the transfer.",
+                    _ => "Negative amounts leave this account. Positive amounts are deposits."
+                };
+            var billed = parent as BaseSingleAccountTransaction;
             using var dialog = new AccountEntryDialog(
                 hint,
                 categories,
@@ -762,29 +788,23 @@ namespace THMS.UI.WinForms.Controls
                 initialAmount: parent.Amount,
                 initialDate: parent.Date,
                 initialCategoryId: parent.CategoryId,
-                lockAmount: parent.HasSplits,
-                lockCategory: parent.HasSplits,
                 categoryIsSplit: parent.HasSplits,
-                accounts: new AccountOrchestrator().GetAllAccounts().ToList(),
-                existingSplits: parent.Splits);
+                accounts: accounts,
+                existingSplits: parent.Splits,
+                chooseMortgageSleeve: mortgageEntry,
+                mortgageSleeve: billed?.MortgageSleeve ?? MortgageSleeve.None,
+                fundingAccountId: billed?.AccountId);
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
 
             try
             {
-                _activity.UpdateLedgerEntry(
-                    parent.Id,
-                    dialog.Date,
+                dialog.ApplyTo(
+                    _activity,
+                    _transactions,
+                    parent,
                     dialog.Amount,
-                    dialog.Description,
-                    dialog.CategoryId);
-                if (dialog.HasPendingSplits)
-                {
-                    var rows = dialog.PendingSplits.Select(split => split.Clone()).ToList();
-                    if (!_transactions.TryApplyAsWholeTransfer(parent.Id, rows))
-                        _transactions.ApplySplits(parent.Id, rows);
-                }
-
+                    dialog.HasPendingSplits || !mortgageEntry ? null : dialog.MortgageSleeve);
                 FinishEdit();
             }
             catch (InvalidOperationException ex)

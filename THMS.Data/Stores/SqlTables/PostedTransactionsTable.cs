@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using THMS.Domain.Finance.Accounts;
 using THMS.Domain.Finance.Transactions;
 
 namespace THMS.Data.Stores.SqlTables
@@ -22,6 +23,7 @@ namespace THMS.Data.Stores.SqlTables
             EnsureColumn(conn, "ImportedStatus", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(conn, "RecommendedExpectedId", "TEXT");
             EnsureColumn(conn, "ExternalTransactionId", "TEXT NOT NULL DEFAULT ''");
+            EnsureColumn(conn, "MortgageSleeve", "INTEGER NOT NULL DEFAULT 0");
             using var index = conn.CreateCommand();
             index.CommandText = @"
                 CREATE INDEX IF NOT EXISTS IX_PostedTransactions_Account_Date
@@ -36,9 +38,9 @@ namespace THMS.Data.Stores.SqlTables
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
                 INSERT INTO PostedTransactions
-                (Id, AccountId, Date, Description, Amount, Category, CategoryId, ImportedStatus, RecommendedExpectedId, ExternalTransactionId)
+                (Id, AccountId, Date, Description, Amount, Category, CategoryId, ImportedStatus, RecommendedExpectedId, ExternalTransactionId, MortgageSleeve)
                 VALUES
-                (@Id, @AccountId, @Date, @Description, @Amount, @Category, @CategoryId, @ImportedStatus, @RecommendedExpectedId, @ExternalTransactionId);";
+                (@Id, @AccountId, @Date, @Description, @Amount, @Category, @CategoryId, @ImportedStatus, @RecommendedExpectedId, @ExternalTransactionId, @MortgageSleeve);";
             Bind(cmd, transaction);
             cmd.ExecuteNonQuery();
         }
@@ -56,7 +58,8 @@ namespace THMS.Data.Stores.SqlTables
                     CategoryId = @CategoryId,
                     ImportedStatus = @ImportedStatus,
                     RecommendedExpectedId = @RecommendedExpectedId,
-                    ExternalTransactionId = @ExternalTransactionId
+                    ExternalTransactionId = @ExternalTransactionId,
+                    MortgageSleeve = @MortgageSleeve
                 WHERE Id = @Id;";
             Bind(cmd, transaction);
             cmd.ExecuteNonQuery();
@@ -148,8 +151,7 @@ namespace THMS.Data.Stores.SqlTables
                   AND EXISTS (
                       SELECT 1 FROM SplitTransactionRows s
                       WHERE s.ParentTransactionId = p.Id
-                        AND s.Type = 'Transfer'
-                        AND s.TransferAccountId = @AccountId)
+                        AND COALESCE(s.ToAccountId, s.TransferAccountId) = @AccountId)
                 ORDER BY p.Date;";
             cmd.Parameters.AddWithValue("@AccountId", accountId.ToString());
             cmd.Parameters.AddWithValue("@Start", start);
@@ -227,7 +229,7 @@ namespace THMS.Data.Stores.SqlTables
         }
 
         private const string SelectColumns =
-            "SELECT Id, AccountId, Date, Description, Amount, Category, CategoryId, ImportedStatus, RecommendedExpectedId, ExternalTransactionId";
+            "SELECT Id, AccountId, Date, Description, Amount, Category, CategoryId, ImportedStatus, RecommendedExpectedId, ExternalTransactionId, MortgageSleeve";
 
         private static void Bind(SqliteCommand cmd, PostedTransaction transaction)
         {
@@ -245,6 +247,7 @@ namespace THMS.Data.Stores.SqlTables
                     ? expected.ToString()
                     : DBNull.Value);
             cmd.Parameters.AddWithValue("@ExternalTransactionId", transaction.ExternalTransactionId ?? "");
+            cmd.Parameters.AddWithValue("@MortgageSleeve", (int)transaction.MortgageSleeve);
         }
 
         private static PostedTransaction Read(SqliteDataReader reader)
@@ -260,12 +263,18 @@ namespace THMS.Data.Stores.SqlTables
                 CategoryId = SqliteCategoryColumns.ReadId(reader, 6),
                 ImportedStatus = ReadImportedStatus(reader, 7),
                 RecommendedExpectedId = SqliteCategoryColumns.ReadId(reader, 8),
-                ExternalTransactionId = ReadExternalId(reader, 9)
+                ExternalTransactionId = ReadExternalId(reader, 9),
+                MortgageSleeve = ReadSleeve(reader, 10)
             };
         }
 
         private static string ReadExternalId(SqliteDataReader reader, int index) =>
             reader.FieldCount > index && !reader.IsDBNull(index) ? reader.GetString(index) : "";
+
+        private static MortgageSleeve ReadSleeve(SqliteDataReader reader, int index) =>
+            reader.FieldCount > index && !reader.IsDBNull(index)
+                ? (MortgageSleeve)reader.GetInt32(index)
+                : MortgageSleeve.None;
 
         private static ImportedStatus ReadImportedStatus(SqliteDataReader reader, int index) =>
             reader.FieldCount > index && !reader.IsDBNull(index)

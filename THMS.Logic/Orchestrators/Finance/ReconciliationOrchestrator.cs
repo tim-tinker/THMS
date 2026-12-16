@@ -1,4 +1,5 @@
 using THMS.Data.Stores;
+using THMS.Domain.Finance.Accounts;
 using THMS.Domain.Finance.Planning;
 using THMS.Domain.Finance.Transactions;
 using THMS.Logic.Finance.Forecast;
@@ -280,6 +281,7 @@ namespace THMS.Logic.Orchestrators.Finance
                 Description = single.Description,
                 Category = single.Category,
                 CategoryId = single.CategoryId,
+                MortgageSleeve = single.MortgageSleeve,
                 ImportedStatus = ImportedStatus.Matched
             };
             if (single.HasSplits)
@@ -314,6 +316,8 @@ namespace THMS.Logic.Orchestrators.Finance
                 TransferDirection.Outgoing,
                 transfer.CategoryId,
                 transfer.Category);
+            if (FundingAccount(transfer.FromAccountId) is MortgageAccount)
+                outgoing.MortgageSleeve = MortgageSleeve.Escrow;
             var incoming = PostedTransferSide(
                 transfer,
                 transfer.ToAccountId,
@@ -333,6 +337,11 @@ namespace THMS.Logic.Orchestrators.Finance
             FinishExpected(transfer, magnitude);
             return [outgoing, incoming];
         }
+
+        private Account? FundingAccount(Guid accountId) =>
+            accountId == Guid.Empty
+                ? null
+                : _accounts?.GetAllAccounts().FirstOrDefault(account => account.Id == accountId);
 
         private static PostedTransferTransaction PostedTransferSide(
             FutureTransferTransaction transfer,
@@ -379,12 +388,29 @@ namespace THMS.Logic.Orchestrators.Finance
             ClearStatementBillIfPaid(expected, paidAmount);
         }
 
+        private static IEnumerable<Guid> AccountIdsAffectedBy(IEnumerable<PostedTransaction> posted)
+        {
+            var ids = new HashSet<Guid>();
+            foreach (var transaction in posted)
+            {
+                if (transaction.AccountId != Guid.Empty)
+                    ids.Add(transaction.AccountId);
+                foreach (var split in transaction.Splits)
+                {
+                    if (SplitTransactionMath.DestinationAccountId(split) is Guid destination)
+                        ids.Add(destination);
+                }
+            }
+
+            return ids;
+        }
+
         private void RefreshPostedBalances(IEnumerable<PostedTransaction> posted)
         {
             if (_accounts is null || _statements is null)
                 return;
 
-            foreach (var accountId in posted.Select(item => item.AccountId).Distinct())
+            foreach (var accountId in AccountIdsAffectedBy(posted))
             {
                 var account = _accounts.GetAllAccounts().FirstOrDefault(item => item.Id == accountId);
                 if (account is null)
@@ -393,7 +419,16 @@ namespace THMS.Logic.Orchestrators.Finance
                     continue;
 
                 var activity = _transactions.SumPostedAmountsAfter(account.Id, anchor.AsOf)
-                    + _transactions.SumPostedTransferAmountsAfter(account.Id, anchor.AsOf);
+                    + _transactions.SumPostedTransferAmountsAfter(account.Id, anchor.AsOf)
+                    + _transactions.SumIncomingTransferSplitAmounts(account.Id, afterExclusive: anchor.AsOf);
+                if (account is MortgageAccount)
+                {
+                    activity = MortgageAccountBalances.WithoutEscrowSleeve(
+                        activity,
+                        _transactions.GetPostedTransactions(account.Id),
+                        anchor.AsOf,
+                        _transactions.GetPostedTransferTransactions(account.Id));
+                }
                 PostedBalanceCalculator.ApplyLedgerBalance(
                     account,
                     PostedBalanceCalculator.ComputeFromAnchor(anchor, activity));

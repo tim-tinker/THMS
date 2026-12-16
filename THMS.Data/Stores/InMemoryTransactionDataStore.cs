@@ -62,6 +62,9 @@ namespace THMS.Data.Stores
         public decimal SumIncomingTransferSplitAmounts(Guid accountId, DateTime? beforeExclusive = null, DateTime? afterExclusive = null) =>
             _store.SumIncomingTransferSplitAmounts(accountId, beforeExclusive, afterExclusive);
 
+        public decimal SumIncomingEscrowSplitAmounts(Guid accountId, DateTime? beforeExclusive = null, DateTime? afterExclusive = null) =>
+            _store.SumIncomingEscrowSplitAmounts(accountId, beforeExclusive, afterExclusive);
+
         public IEnumerable<PostedTransaction> GetPostedTransactionsIncomingTo(Guid accountId, DateTime start, DateTime end) =>
             _store.GetPostedIncomingTo(accountId, start, end);
 

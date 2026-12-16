@@ -71,6 +71,7 @@ namespace THMS.Logic.Orchestrators.Finance
                         account.AutoPay = match.AutoPay;
                     if (!rows[i].FundingAccountSpecified)
                         account.AutoPayFromAccountId = match.AutoPayFromAccountId;
+                    account.LastPaymentCategoryId = match.LastPaymentCategoryId;
                 }
 
                 _accounts.UpsertAccount(account);

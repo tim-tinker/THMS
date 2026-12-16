@@ -18,12 +18,14 @@ namespace THMS.UI.WinForms.Controls
         private readonly NumericUpDown _amount = new();
         private readonly DateTimePicker _date = new();
         private readonly TextBox _description = new();
+        private readonly ComboBox _category = new();
         private readonly ThmsButton _save = new() { Text = "Save" };
 
         public Guid FundingAccountId { get; private set; }
         public decimal Amount { get; private set; }
         public DateTime Date { get; private set; }
         public string Description { get; private set; } = "";
+        public Guid CategoryId { get; private set; }
 
         public PayAccountDialog(
             Account destination,
@@ -33,7 +35,9 @@ namespace THMS.UI.WinForms.Controls
             string? defaultDescription,
             IReadOnlyList<PromotionalBalance>? promotions = null,
             DateTime? asOf = null,
-            Guid? fundingAccountId = null)
+            Guid? fundingAccountId = null,
+            IReadOnlyList<ExpenseCategory>? categories = null,
+            Guid? categoryId = null)
         {
             ArgumentNullException.ThrowIfNull(destination);
             var hasPromotions = promotions is { Count: > 0 };
@@ -44,8 +48,8 @@ namespace THMS.UI.WinForms.Controls
             MaximizeBox = false;
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.Dpi;
-            MinimumSize = hasPromotions ? new Size(980, 720) : new Size(540, 400);
-            ClientSize = hasPromotions ? new Size(980, 720) : new Size(520, 380);
+            MinimumSize = hasPromotions ? new Size(980, 760) : new Size(540, 440);
+            ClientSize = hasPromotions ? new Size(980, 760) : new Size(520, 420);
 
             _from.DropDownStyle = ComboBoxStyle.DropDownList;
             _from.DisplayMember = nameof(PayFromChoice.Name);
@@ -108,6 +112,8 @@ namespace THMS.UI.WinForms.Controls
             AddRow(layout, "Amount", _amount);
             AddRow(layout, "Date", _date);
             AddRow(layout, "Description", _description);
+            CategoryTreeUi.BindAssignableCategories(_category, categories ?? [], categoryId);
+            AddRow(layout, "Category", _category);
 
             _save.Click += OnSave;
             var cancel = new ThmsButton { Text = "Cancel" };
@@ -310,10 +316,17 @@ namespace THMS.UI.WinForms.Controls
                 return;
             }
 
+            if (_category.SelectedItem is not CategoryListItem { CategoryId: Guid categoryId })
+            {
+                MessageBox.Show(this, "Select a category.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
             FundingAccountId = funding.Id;
             Amount = _amount.Value;
             Date = _date.Value.Date;
             Description = _description.Text.Trim();
+            CategoryId = categoryId;
             DialogResult = DialogResult.OK;
             Close();
         }

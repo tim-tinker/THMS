@@ -27,6 +27,8 @@ namespace THMS.Tests.Logic.TestSupport
             _inner.SumPostedAmountsAfter(accountId, after);
         public decimal SumIncomingTransferSplitAmounts(Guid accountId, DateTime? beforeExclusive = null, DateTime? afterExclusive = null) =>
             _inner.SumIncomingTransferSplitAmounts(accountId, beforeExclusive, afterExclusive);
+        public decimal SumIncomingEscrowSplitAmounts(Guid accountId, DateTime? beforeExclusive = null, DateTime? afterExclusive = null) =>
+            _inner.SumIncomingEscrowSplitAmounts(accountId, beforeExclusive, afterExclusive);
         public IEnumerable<PostedTransaction> GetPostedTransactionsIncomingTo(Guid accountId, DateTime start, DateTime end) =>
             _inner.GetPostedTransactionsIncomingTo(accountId, start, end);
         public IEnumerable<PostedTransaction> GetUnreconciledPostedTransactions(Guid accountId) =>
