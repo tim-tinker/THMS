@@ -113,7 +113,7 @@ namespace THMS.Logic.Orchestrators.Finance
 
         private void DropSupersededStatementIntents(Guid accountId)
         {
-            var keepId = PayableStatements.Latest(_statements.GetForAccount(accountId))?.Id;
+            var keepId = PayableStatements.Newest(_statements.GetForAccount(accountId))?.Id;
             var statementIds = _statements.GetForAccount(accountId).Select(s => s.Id).ToHashSet();
             foreach (var expected in _transactions.GetAllFutureTransferTransactions()
                          .Where(p => !p.IsRealized

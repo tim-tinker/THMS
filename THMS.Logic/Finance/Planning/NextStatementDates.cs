@@ -15,9 +15,10 @@ namespace THMS.Logic.Finance.Planning
             if (previous is null)
                 return (today.Date.AddDays(-15), today.Date.AddDays(15));
 
+            var months = StatementCadence.Months(existing.Select(statement => statement.StatementDate));
             return (
-                previous.StatementDate.Date.AddMonths(1),
-                previous.DueDate.Date.AddMonths(1));
+                previous.StatementDate.Date.AddMonths(months),
+                previous.DueDate.Date.AddMonths(months));
         }
     }
 }

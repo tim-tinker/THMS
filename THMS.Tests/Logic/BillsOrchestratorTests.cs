@@ -633,6 +633,114 @@ namespace THMS.Tests.Logic
         }
 
         [Test]
+        public void GetBills_KeepsAPaymentWhenTheLatestStatementHasNoAmountDue()
+        {
+            var (accounts, transactions, statements, checking, card) = SeedCheckingAndCard();
+            var payDate = new DateTime(2027, 1, 12);
+            var statement = new CreditCardStatement
+            {
+                AccountId = card.Id,
+                StatementDate = new DateTime(2026, 12, 18),
+                DueDate = payDate,
+                AmountDue = 0,
+                StatementBalance = -58.23m
+            };
+            statements.Save(statement);
+            var orchestrator = new BillsOrchestrator(accounts, transactions, statements);
+
+            orchestrator.AddManual(card.Id, checking.Id, 58.23m, payDate, card.Name, statement.Id);
+
+            var cardRows = orchestrator.GetBills(card.Id, new DateTime(2026, 12, 16));
+            var checkingRows = orchestrator.GetBills(checking.Id, new DateTime(2026, 12, 16));
+            Assert.That(cardRows.Single().Amount, Is.EqualTo(58.23m));
+            Assert.That(cardRows.Single().Status, Is.EqualTo(BillStatuses.Scheduled));
+            Assert.That(cardRows.Single().OtherAccountId, Is.EqualTo(checking.Id));
+            Assert.That(checkingRows.Single().Amount, Is.EqualTo(-58.23m));
+            Assert.That(checkingRows.Single().OtherAccountId, Is.EqualTo(card.Id));
+            Assert.That(transactions.GetAllFutureTransferTransactions().Single(item => !item.IsRealized).Amount, Is.EqualTo(58.23m));
+        }
+
+        [Test]
+        public void AddManual_KeepsAPaymentOnAnEarlierStatementAfterANewerStatementExists()
+        {
+            var (accounts, transactions, statements, checking, card) = SeedCheckingAndCard();
+            var earlier = new CreditCardStatement
+            {
+                AccountId = card.Id,
+                StatementDate = new DateTime(2026, 11, 17),
+                DueDate = new DateTime(2026, 12, 12),
+                AmountDue = 25m,
+                StatementBalance = -58.23m
+            };
+            var newest = new CreditCardStatement
+            {
+                AccountId = card.Id,
+                StatementDate = new DateTime(2026, 12, 18),
+                DueDate = new DateTime(2027, 1, 12),
+                AmountDue = 0,
+                StatementBalance = -58.23m
+            };
+            statements.Save(earlier);
+            statements.Save(newest);
+            var orchestrator = new BillsOrchestrator(accounts, transactions, statements);
+            var payDate = new DateTime(2026, 12, 16);
+
+            orchestrator.AddManual(card.Id, checking.Id, 58.23m, payDate, card.Name, earlier.Id);
+
+            var saved = transactions.GetAllFutureTransferTransactions().Single(item => !item.IsRealized);
+            Assert.That(saved.Origin, Is.EqualTo(ExpectedOrigin.Pay));
+            Assert.That(saved.StatementId, Is.EqualTo(earlier.Id));
+            var cardRows = orchestrator.GetBills(card.Id, payDate);
+            var checkingRows = orchestrator.GetBills(checking.Id, payDate);
+            Assert.That(cardRows.Single().Amount, Is.EqualTo(58.23m));
+            Assert.That(cardRows.Single().Status, Is.EqualTo(BillStatuses.Scheduled));
+            Assert.That(checkingRows.Single().Amount, Is.EqualTo(-58.23m));
+            Assert.That(transactions.GetAllFutureTransferTransactions().Single(item => !item.IsRealized).Id, Is.EqualTo(saved.Id));
+        }
+
+        [Test]
+        public void GetBills_DropsAnOlderStatementPaymentWhenTheLatestStatementHasNoAmountDue()
+        {
+            var (accounts, transactions, statements, checking, card) = SeedCheckingAndCard();
+            var older = new CreditCardStatement
+            {
+                AccountId = card.Id,
+                StatementDate = new DateTime(2026, 11, 17),
+                DueDate = new DateTime(2026, 12, 12),
+                AmountDue = 25m,
+                StatementBalance = -25m
+            };
+            var latest = new CreditCardStatement
+            {
+                AccountId = card.Id,
+                StatementDate = new DateTime(2026, 12, 18),
+                DueDate = new DateTime(2027, 1, 12),
+                AmountDue = 0,
+                StatementBalance = -58.23m
+            };
+            statements.Save(older);
+            statements.Save(latest);
+            transactions.AddFutureTransferTransaction(new FutureTransferTransaction
+            {
+                FromAccountId = checking.Id,
+                ToAccountId = card.Id,
+                Amount = older.AmountDue,
+                Date = older.DueDate,
+                Origin = ExpectedOrigin.StatementPay,
+                OriginId = older.Id,
+                StatementId = older.Id,
+                Status = ExpectedStatus.Scheduled,
+                IsUserCreated = true,
+                Description = card.Name
+            });
+
+            var rows = new BillsOrchestrator(accounts, transactions, statements).GetBills(card.Id, new DateTime(2026, 12, 16));
+
+            Assert.That(rows, Is.Empty);
+            Assert.That(transactions.GetAllFutureTransferTransactions().Any(item => !item.IsRealized), Is.False);
+        }
+
+        [Test]
         public void GetBills_RecordedChargeIsNotABill()
         {
             var (accounts, transactions, statements, checking, card) = SeedCheckingAndCard();

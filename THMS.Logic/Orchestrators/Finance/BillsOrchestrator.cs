@@ -759,11 +759,17 @@ namespace THMS.Logic.Orchestrators.Finance
             if (destinationAccountId == Guid.Empty)
                 throw new InvalidOperationException("Select an account.");
 
-            var origin = statementId is Guid ? ExpectedOrigin.StatementPay : ExpectedOrigin.Pay;
+            var origin = OriginForStatementPay(destinationAccountId, statementId);
             var existing = UnmatchedTransfers()
                 .FirstOrDefault(p =>
-                    p.Origin == origin
-                    && (statementId is Guid sourceId ? p.OriginId == sourceId : p.ToAccountId == destinationAccountId && p.Date.Date == payDate.Date));
+                    statementId is Guid sourceId
+                        ? (p.OriginId == sourceId || p.StatementId == sourceId)
+                            && p.Origin is ExpectedOrigin.StatementPay or ExpectedOrigin.Pay
+                        : p.Origin == ExpectedOrigin.Pay
+                            && p.StatementId is null
+                            && p.OriginId is null
+                            && p.ToAccountId == destinationAccountId
+                            && p.Date.Date == payDate.Date);
             if (existing is not null)
             {
                 existing.FromAccountId = fundingAccountId;
@@ -771,6 +777,9 @@ namespace THMS.Logic.Orchestrators.Finance
                 existing.Amount = Math.Abs(amount);
                 existing.Date = payDate.Date;
                 existing.Status = ExpectedStatus.Scheduled;
+                existing.Origin = origin;
+                existing.OriginId = statementId;
+                existing.StatementId = statementId;
                 if (!string.IsNullOrWhiteSpace(notes))
                     existing.Description = notes.Trim();
                 ApplyPaymentCategory(existing, destinationAccountId, categoryId);
@@ -796,6 +805,15 @@ namespace THMS.Logic.Orchestrators.Finance
             _transactions.AddFutureTransferTransaction(transfer);
             AdvancePaymentPlan(destinationAccountId, payDate);
             return transfer;
+        }
+
+        private ExpectedOrigin OriginForStatementPay(Guid accountId, Guid? statementId)
+        {
+            if (statementId is not Guid linked)
+                return ExpectedOrigin.Pay;
+
+            var newest = PayableStatements.Newest(_statements.GetForAccount(accountId));
+            return newest?.Id == linked ? ExpectedOrigin.StatementPay : ExpectedOrigin.Pay;
         }
 
         private void AdvancePaymentPlan(Guid accountId, DateTime payDate)
@@ -993,16 +1011,16 @@ namespace THMS.Logic.Orchestrators.Finance
 
         private void DropSupersededStatementExpected()
         {
-            var latestByAccount = _accounts.GetAllAccounts()
-                .ToDictionary(a => a.Id, a => PayableStatements.Latest(_statements.GetForAccount(a.Id)));
+            var currentByAccount = _accounts.GetAllAccounts()
+                .ToDictionary(a => a.Id, a => PayableStatements.Newest(_statements.GetForAccount(a.Id))?.Id);
 
             foreach (var expected in UnmatchedTransfers()
                          .Where(p => p.Origin == ExpectedOrigin.StatementPay)
                          .ToList())
             {
-                if (!latestByAccount.TryGetValue(expected.ToAccountId, out var latest)
-                    || latest is null
-                    || expected.OriginId != latest.Id)
+                if (!currentByAccount.TryGetValue(expected.ToAccountId, out var currentId)
+                    || currentId is null
+                    || expected.OriginId != currentId)
                 {
                     _transactions.DeleteFutureTransferTransaction(expected.Id);
                 }

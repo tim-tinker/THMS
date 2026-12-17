@@ -996,6 +996,36 @@ namespace THMS.Tests.Logic
         }
 
         [Test]
+        public void StatementCadence_UsesAYearWhenStatementsAreAboutAYearApart()
+        {
+            var dates = new[]
+            {
+                new DateTime(2024, 3, 15),
+                new DateTime(2025, 4, 2),
+                new DateTime(2026, 3, 18)
+            };
+
+            Assert.That(StatementCadence.Months(dates), Is.EqualTo(12));
+            Assert.That(StatementCadence.Months([new DateTime(2026, 3, 15)]), Is.EqualTo(1));
+            Assert.That(StatementCadence.Months(
+            [
+                new DateTime(2026, 1, 15),
+                new DateTime(2026, 4, 15),
+                new DateTime(2026, 7, 15)
+            ]), Is.EqualTo(3));
+
+            var next = NextStatementDates.Suggest(
+            [
+                new UtilityStatement { StatementDate = dates[0], DueDate = new DateTime(2024, 4, 10) },
+                new UtilityStatement { StatementDate = dates[1], DueDate = new DateTime(2025, 4, 20) },
+                new UtilityStatement { StatementDate = dates[2], DueDate = new DateTime(2026, 4, 8) }
+            ], new DateTime(2026, 12, 16));
+
+            Assert.That(next.StatementDate, Is.EqualTo(new DateTime(2027, 3, 18)));
+            Assert.That(next.DueDate, Is.EqualTo(new DateTime(2027, 4, 8)));
+        }
+
+        [Test]
         public void NextStatementDates_WithoutHistory_UsesTheTodayOffsets()
         {
             var today = new DateTime(2026, 10, 16);

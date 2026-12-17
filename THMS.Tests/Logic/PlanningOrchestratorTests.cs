@@ -334,6 +334,34 @@ namespace THMS.Tests.Logic
             Assert.That(expected.Amount, Is.EqualTo(3257.20m));
         }
 
+        [Test]
+        public void SyncAutoPayForAccount_KeepsAScheduledPaymentWhenTheLatestStatementHasNoAmountDue()
+        {
+            var (accounts, transactions, statements, card) = SeedCardStatement();
+            var statement = statements.GetForAccount(card.Id).Single();
+            statement.AmountDue = 0;
+            statements.Save(statement);
+            transactions.AddFutureTransferTransaction(new FutureTransferTransaction
+            {
+                FromAccountId = Guid.NewGuid(),
+                ToAccountId = card.Id,
+                Amount = 58.23m,
+                Date = statement.DueDate,
+                Origin = ExpectedOrigin.StatementPay,
+                OriginId = statement.Id,
+                StatementId = statement.Id,
+                Status = ExpectedStatus.Scheduled,
+                IsUserCreated = true,
+                Description = card.Name
+            });
+
+            new PlanningOrchestrator(accounts, transactions, statements).SyncAutoPayForAccount(card);
+
+            var expected = transactions.GetAllFutureTransferTransactions().Single();
+            Assert.That(expected.Amount, Is.EqualTo(58.23m));
+            Assert.That(expected.OriginId, Is.EqualTo(statement.Id));
+        }
+
         private static (InMemoryAccountDataStore accounts, InMemoryTransactionDataStore transactions,
             InMemoryAccountStatementDataStore statements, CreditAccount card) SeedCardStatement()
         {

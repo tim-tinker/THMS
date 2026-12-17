@@ -65,7 +65,8 @@ namespace THMS.Tests.UI
             Assert.That(yearToDate.ClientSize.Height - yearToDate.Padding.Vertical, Is.GreaterThanOrEqualTo(headingNeeded.Height));
             var help = (Label)dialog.Controls.Find("YearToDateHelp", true).Single();
             Assert.That(help.Text, Is.EqualTo("?"));
-            Assert.That(dialog.Tips.GetToolTip(help), Is.EqualTo("Year-to-date amounts include this paycheck."));
+            Assert.That(dialog.Tips.GetToolTip(help), Is.EqualTo(
+                "Year-to-date amounts include this paycheck. A new payslip fills them from earlier payslips this year. Change a year-to-date amount when the paycheck shows a different total."));
             Assert.That(All(dialog).OfType<Label>().Any(label => label.Text.StartsWith("Year-to-date amounts")), Is.False);
             var order = new[]
             {
@@ -121,6 +122,52 @@ namespace THMS.Tests.UI
             Assert.That(saved.GroupTermLifeTaxableYearToDate, Is.EqualTo(54m));
             Assert.That(saved.Hsa, Is.EqualTo(120m));
             Assert.That(saved.HsaYearToDate, Is.EqualTo(360m));
+        }
+
+        [Test]
+        [Apartment(ApartmentState.STA)]
+        public void Dialog_ContinuesTheLastPayslip_AndKeepsAYearToDateCorrection()
+        {
+            var income = new IncomeOrchestrator(new InMemoryIncomeDataStore());
+            var person = new THMS.Domain.Household.HouseholdPerson { Name = "Alex" };
+            income.Save(new THMS.Domain.Finance.Income.Payslip
+            {
+                PersonId = person.Id,
+                Employer = "Contoso",
+                PayDate = new DateTime(2026, 3, 6),
+                Gross = 3000m,
+                GrossYearToDate = 6000m,
+                Traditional401k = 400m,
+                Traditional401kYearToDate = 800m
+            });
+            income.Save(new THMS.Domain.Finance.Income.Payslip
+            {
+                PersonId = person.Id,
+                Employer = "Contoso",
+                PayDate = new DateTime(2026, 3, 20),
+                Gross = 3000m,
+                GrossYearToDate = 9000m,
+                Traditional401k = 400m,
+                Traditional401kYearToDate = 1200m
+            });
+
+            using var dialog = new PayslipDialog(income, null, "Contoso", [person], person.Id);
+            dialog.Show();
+
+            Assert.That(((DateTimePicker)dialog.Controls.Find("PayDate", true).Single()).Value.Date, Is.EqualTo(new DateTime(2026, 4, 3)));
+            var gross = (NumericUpDown)dialog.Controls.Find("Gross", true).Single();
+            var grossYearToDate = (NumericUpDown)dialog.Controls.Find("GrossYearToDate", true).Single();
+            Assert.That(gross.Value, Is.EqualTo(3000m));
+            Assert.That(grossYearToDate.Value, Is.EqualTo(12000m));
+            Assert.That(((NumericUpDown)dialog.Controls.Find("Traditional401k", true).Single()).Value, Is.EqualTo(400m));
+            Assert.That(((NumericUpDown)dialog.Controls.Find("Traditional401kYearToDate", true).Single()).Value, Is.EqualTo(1600m));
+
+            grossYearToDate.Value = 15000m;
+            gross.Value = 3100m;
+            Assert.That(grossYearToDate.Value, Is.EqualTo(15100m));
+
+            ((DateTimePicker)dialog.Controls.Find("PayDate", true).Single()).Value = new DateTime(2027, 1, 15);
+            Assert.That(grossYearToDate.Value, Is.EqualTo(3100m));
         }
 
         [Test]

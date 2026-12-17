@@ -627,10 +627,11 @@ namespace THMS.UI.WinForms
             if (latestTransaction <= latest)
                 return;
 
+            var step = StatementCadence.Months(_accountStatements.Select(statement => statement.StatementDate));
             var previousEnd = latest;
-            for (var months = 1; ; months++)
+            for (var periods = 1; ; periods++)
             {
-                var end = latest.AddMonths(months);
+                var end = latest.AddMonths(step * periods);
                 if (end <= previousEnd)
                     break;
 
@@ -991,15 +992,49 @@ namespace THMS.UI.WinForms
         private void OnStatementMenuOpening(object? sender, System.ComponentModel.CancelEventArgs e)
         {
             _statementMenu.Items.Clear();
-            if (_suppressStatementMenu || !TryValidatableStatement(out var statement, out var previous))
+            if (_suppressStatementMenu)
             {
                 e.Cancel = true;
                 return;
             }
 
-            var validate = new ToolStripMenuItem("Validate");
-            validate.Click += (_, _) => ShowStatementValidation(statement, previous);
-            _statementMenu.Items.Add(validate);
+            var added = false;
+            var account = accountUpdater.SelectedAccount;
+            var selected = SelectedStatement();
+            if (account is not null && selected is not null && AccountUpdaterControl.SupportsPay(account))
+            {
+                var pay = new ToolStripMenuItem("Pay")
+                {
+                    Enabled = accountUpdater.CanPay(account)
+                };
+                pay.Click += (_, _) =>
+                {
+                    if (accountUpdater.PayStatement(account, selected))
+                        billsControl.Reload();
+                };
+                _statementMenu.Items.Add(pay);
+                added = true;
+            }
+
+            if (TryValidatableStatement(out var statement, out var previous))
+            {
+                var validate = new ToolStripMenuItem("Validate");
+                validate.Click += (_, _) => ShowStatementValidation(statement, previous);
+                _statementMenu.Items.Add(validate);
+                added = true;
+            }
+
+            if (!added)
+                e.Cancel = true;
+        }
+
+        private AccountStatement? SelectedStatement()
+        {
+            if (gridStatements.CurrentRow?.DataBoundItem is not AccountStatementListRow row
+                || TryEstimatePeriod(row.Id, out _))
+                return null;
+
+            return _accountStatements.FirstOrDefault(item => item.Id == row.Id);
         }
 
         private bool TryValidatableStatement(out AccountStatement statement, out AccountStatement previous)

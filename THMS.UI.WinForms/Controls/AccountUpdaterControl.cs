@@ -56,16 +56,18 @@ namespace THMS.UI.WinForms.Controls
 
         public void RefreshAccounts() => LoadAccounts();
 
-        public void Pay(Guid accountId)
-        {
-            var account = _accountOrchestrator.GetAccount(accountId);
-            if (account is null || !SupportsPay(account))
-                return;
-            PayAccount(account, LatestStatement(account));
-        }
+        public static bool SupportsPay(Account account) =>
+            account is CreditAccount or LeaseAccount or LoanAccount or MortgageAccount or UntrackedAccount;
 
-        private static bool SupportsPay(Account account) =>
-            account is CreditAccount or LoanAccount or MortgageAccount or UntrackedAccount;
+        public bool CanPay(Account account) =>
+            SupportsPay(account) && PayFromAccounts(account).Count > 0;
+
+        public bool PayStatement(Account account, AccountStatement statement)
+        {
+            if (!SupportsPay(account) || statement.AccountId != account.Id)
+                return false;
+            return PayAccount(account, statement);
+        }
 
         public void ImportAccountsFromFile() => OnImportAccounts(this, EventArgs.Empty);
 
@@ -452,19 +454,16 @@ namespace THMS.UI.WinForms.Controls
             {
                 case CreditAccount:
                     _accountMenu.Items.Add(MenuItem("Add Charge", (_, _) => AddCharge(account)));
-                    _accountMenu.Items.Add(PayMenuItem(account, latest));
                     _accountMenu.Items.Add(BalanceTransferMenuItem(account));
                     _accountMenu.Items.Add(MenuItem("Payment plan", (_, _) => OpenPaymentPlan(account, latest)));
                     break;
                 case LeaseAccount or LoanAccount:
                     _accountMenu.Items.Add(MenuItem("Add Transaction", (_, _) => AddBankTransaction(account)));
-                    _accountMenu.Items.Add(PayMenuItem(account, latest));
                     _accountMenu.Items.Add(MenuItem("Payment plan", (_, _) => OpenPaymentPlan(account, latest)));
                     break;
                 case MortgageAccount:
                     _accountMenu.Items.Add(MenuItem("Add Transaction", (_, _) => AddBankTransaction(account)));
                     _accountMenu.Items.Add(TransferMenuItem(account));
-                    _accountMenu.Items.Add(PayMenuItem(account, latest));
                     _accountMenu.Items.Add(MenuItem("Payment plan", (_, _) => OpenPaymentPlan(account, latest)));
                     break;
                 case InvestmentAccount:
@@ -475,19 +474,9 @@ namespace THMS.UI.WinForms.Controls
                     _accountMenu.Items.Add(MenuItem("Add Transaction", (_, _) => AddBankTransaction(account)));
                     _accountMenu.Items.Add(TransferMenuItem(account));
                     break;
-                case UntrackedAccount:
-                    _accountMenu.Items.Add(PayMenuItem(account, latest));
-                    break;
             }
 
             GridCsvExport.AddCommand(_accountMenu, gridAccounts);
-        }
-
-        private ToolStripMenuItem PayMenuItem(Account account, AccountStatement? latest)
-        {
-            var item = MenuItem("Pay", (_, _) => PayAccount(account, latest));
-            item.Enabled = PayFromAccounts(account).Count > 0;
-            return item;
         }
 
         private ToolStripMenuItem TransferMenuItem(Account account)
@@ -664,40 +653,41 @@ namespace THMS.UI.WinForms.Controls
                 dlg.CategoryId));
         }
 
-        private void PayAccount(Account account, AccountStatement? latest)
+        private bool PayAccount(Account account, AccountStatement statement)
         {
             var funding = PayFromAccounts(account);
             if (funding.Count == 0)
             {
                 MessageBox.Show(FindForm(), "Add a bank account to pay from.", "Pay",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
+                return false;
             }
 
-            var promotions = latest is CreditCardStatement card
+            var promotions = statement is CreditCardStatement card
                 ? card.Promotions.Where(promo => promo.CurrentBalance < 0).ToList()
                 : [];
             using var dlg = new PayAccountDialog(
                 account,
                 funding,
-                PromotionPaymentPlanner.StatementBalanceOf(latest),
-                latest is { AmountDue: > 0 } ? latest.AmountDue : null,
-                latest is null ? "Payment" : account.Name,
+                PromotionPaymentPlanner.StatementBalanceOf(statement),
+                statement is { AmountDue: > 0 } ? statement.AmountDue : null,
+                account.Name,
                 promotions,
-                latest?.DueDate ?? latest?.StatementDate,
+                statement.DueDate,
                 account.AutoPayFromAccountId,
                 _billsOrchestrator.GetCategories(),
                 _billsOrchestrator.LastPaymentCategoryId(account.Id));
             if (dlg.ShowDialog(FindForm()) != DialogResult.OK)
-                return;
+                return false;
             RunActivity(() => _billsOrchestrator.AddManual(
                 account.Id,
                 dlg.FundingAccountId,
                 dlg.Amount,
                 dlg.Date,
                 dlg.Description,
-                latest?.Id,
+                statement.Id,
                 dlg.CategoryId));
+            return true;
         }
 
         private void SavePosted(Account account, AccountEntryDialog dlg)
