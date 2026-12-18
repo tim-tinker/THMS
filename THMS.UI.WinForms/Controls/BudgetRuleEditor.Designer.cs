@@ -17,7 +17,7 @@ namespace THMS.UI.WinForms.Controls
         {
             components = new System.ComponentModel.Container();
             lblName = new Label();
-            txtName = new TextBox();
+            txtName = new ThmsTextBox();
             lblAmount = new Label();
             numAmount = new NumericUpDown();
             lblFrequency = new Label();
@@ -141,7 +141,7 @@ namespace THMS.UI.WinForms.Controls
         #endregion
 
         private Label lblName;
-        private TextBox txtName;
+        private ThmsTextBox txtName;
         private Label lblAmount;
         private NumericUpDown numAmount;
         private Label lblFrequency;

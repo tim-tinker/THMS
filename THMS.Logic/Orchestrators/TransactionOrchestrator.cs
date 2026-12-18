@@ -144,7 +144,7 @@ namespace THMS.Logic.Orchestrators
             if (scheduled.Count == 0)
                 return forecast;
 
-            return forecast.Where(row => !CoveredByExpected(row, scheduled)).ToList();
+            return ForecastCoverage.ExceptCovered(forecast, scheduled);
         }
 
         private List<BaseTransaction> UnmatchedExpected()
@@ -154,22 +154,6 @@ namespace THMS.Logic.Orchestrators
             list.AddRange(_store.GetAllFutureTransferTransactions().Where(e => !e.IsRealized));
             return list;
         }
-
-        private static bool CoveredByExpected(
-            UnifiedTransactionView row,
-            IReadOnlyList<BaseTransaction> expected) =>
-            expected.Any(item =>
-            {
-                var accountsMatch = item switch
-                {
-                    FutureSingleTransaction s => s.AccountId == row.AccountId,
-                    FutureTransferTransaction t => t.FromAccountId == row.AccountId || t.ToAccountId == row.AccountId,
-                    _ => false
-                };
-                return accountsMatch
-                    && Math.Abs(Math.Abs(item.Amount) - Math.Abs(row.Amount)) <= RecurringRulePattern.AmountTolerance
-                    && Math.Abs((item.Date.Date - row.Date.Date).TotalDays) <= BillsOrchestrator.MatchDayTolerance;
-            });
 
         public decimal SumEscrowPostedTo(Guid accountId, DateTime? afterExclusive = null) =>
             _store.SumIncomingEscrowSplitAmounts(accountId, afterExclusive: afterExclusive);

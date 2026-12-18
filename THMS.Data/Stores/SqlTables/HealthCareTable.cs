@@ -58,6 +58,14 @@ namespace THMS.Data.Stores.SqlTables
                     CreatedOn TEXT NOT NULL,
                     ModifiedOn TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS CareSite (
+                    Id TEXT PRIMARY KEY,
+                    Kind INTEGER NOT NULL,
+                    Name TEXT NOT NULL,
+                    Url TEXT NOT NULL,
+                    CreatedOn TEXT NOT NULL,
+                    ModifiedOn TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS CareClaimColumnMap (
                     HeaderKey TEXT PRIMARY KEY,
                     ServiceDateColumn TEXT NOT NULL,
@@ -355,6 +363,49 @@ namespace THMS.Data.Stores.SqlTables
             using var reader = cmd.ExecuteReader();
             return reader.Read() ? ReadClaimColumnMap(reader) : null;
         }
+
+        public void UpsertSite(SqliteConnection conn, CareSite site) => Execute(conn, @"
+            INSERT INTO CareSite (Id, Kind, Name, Url, CreatedOn, ModifiedOn)
+            VALUES (@Id, @Kind, @Name, @Url, @CreatedOn, @ModifiedOn)
+            ON CONFLICT(Id) DO UPDATE SET
+                Kind = excluded.Kind,
+                Name = excluded.Name,
+                Url = excluded.Url,
+                ModifiedOn = excluded.ModifiedOn;",
+            cmd =>
+            {
+                Id(cmd, site);
+                cmd.Parameters.AddWithValue("@Kind", (int)site.Kind);
+                cmd.Parameters.AddWithValue("@Name", site.Name);
+                cmd.Parameters.AddWithValue("@Url", site.Url);
+                Stamps(cmd, site);
+            });
+
+        public List<CareSite> GetSites(SqliteConnection conn)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT Id, Kind, Name, Url, CreatedOn, ModifiedOn FROM CareSite;";
+            var items = new List<CareSite>();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                items.Add(ReadSite(reader));
+            return items;
+        }
+
+        public void DeleteSite(SqliteConnection conn, Guid id) =>
+            Execute(conn, "DELETE FROM CareSite WHERE Id = @Id;", cmd => cmd.Parameters.AddWithValue("@Id", id.ToString()));
+
+        private static CareSite ReadSite(SqliteDataReader reader) => new()
+        {
+            Id = Guid.Parse(reader.GetString(0)),
+            Kind = Enum.IsDefined(typeof(CareSiteKind), reader.GetInt32(1))
+                ? (CareSiteKind)reader.GetInt32(1)
+                : CareSiteKind.Insurance,
+            Name = reader.GetString(2),
+            Url = reader.GetString(3),
+            CreatedOn = reader.GetDateTime(4),
+            ModifiedOn = reader.GetDateTime(5)
+        };
 
         private static CareClaimColumnMap ReadClaimColumnMap(SqliteDataReader reader) => new()
         {

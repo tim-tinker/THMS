@@ -1622,6 +1622,51 @@ namespace THMS.Tests.Logic
         }
 
         [Test]
+        public void GetProjection_ShowsAnEditedPaymentPlanAmountOnce()
+        {
+            var (accounts, transactions, statements, checking, card) = SeedCheckingAndCard();
+            var asOf = new DateTime(2026, 12, 1);
+            checking.PostedBalance = 5000m;
+            accounts.UpsertAccount(checking);
+            var next = new DateTime(2026, 12, 11);
+            var rule = new RecurringTransferRule
+            {
+                FromAccountId = checking.Id,
+                ToAccountId = card.Id,
+                Description = "Credit: Wells Fargo (Tim) payment",
+                Amount = 0.01m,
+                Frequency = RecurrenceFrequency.Weekly,
+                NextOccurrence = next,
+                EndDate = new DateTime(2026, 12, 25),
+                IsActive = true,
+                IsPaymentPlan = true
+            };
+            transactions.AddRecurringTransferRule(rule);
+            transactions.AddFutureTransferTransaction(new FutureTransferTransaction
+            {
+                FromAccountId = checking.Id,
+                ToAccountId = card.Id,
+                Amount = 2000m,
+                Date = next,
+                Description = "Credit: Wells Fargo (Tim) payment",
+                Origin = ExpectedOrigin.RecurringTransfer,
+                OriginId = rule.Id,
+                Status = ExpectedStatus.Scheduled
+            });
+
+            var projection = new BillsOrchestrator(accounts, transactions, statements).GetProjection(checking.Id, asOf);
+            var payments = projection.Rows.Where(row => row.Description == "Credit: Wells Fargo (Tim) payment").ToList();
+
+            Assert.That(payments.Select(row => row.Date), Is.EqualTo(new[]
+            {
+                next,
+                next.AddDays(7),
+                next.AddDays(14)
+            }));
+            Assert.That(payments.Select(row => row.Amount), Is.EqualTo(new[] { -2000m, -0.01m, -0.01m }));
+        }
+
+        [Test]
         public void GetProjection_ListsCreditsBeforeDebitsOnTheSameDay()
         {
             var (accounts, transactions, statements, checking, _) = SeedCheckingAndCard();

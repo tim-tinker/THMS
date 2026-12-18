@@ -292,6 +292,80 @@ namespace THMS.Tests.Logic
         }
 
         [Test]
+        public void Queue_SaysTheRequestIsCompletedOnceItIsReconciled()
+        {
+            var activity = Activity(expectsClaim: true);
+            var request = new CareReimbursementRequest
+            {
+                ActivityId = activity.Id,
+                AccountId = Guid.NewGuid(),
+                Amount = 180m,
+                RequestedOn = new DateTime(2026, 1, 9),
+                TransactionId = Guid.NewGuid()
+            };
+            var screen = CareLedger.Compose(
+                [activity],
+                [Claim(activity, -180m)],
+                [Payment(activity, -180m)],
+                [],
+                [request]);
+
+            Assert.That(screen.QueueActivities, Is.Empty);
+            Assert.That(screen.History.Single().Status, Is.EqualTo($"Request for {180m:C2} completed"));
+            Assert.That(screen.HistoryYears.Single().Year, Is.EqualTo(activity.OccurredOn.Year));
+            Assert.That(screen.HistoryYears.Single().Activities, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Queue_ListsReadyToReimburseBeforeOtherWork()
+        {
+            var waiting = new CareActivity { PersonName = "Julia", OccurredOn = new DateTime(2026, 1, 2), Description = "Waiting", ExpectsClaim = true };
+            var ready = new CareActivity { PersonName = "Tim", OccurredOn = new DateTime(2026, 3, 4), Description = "Ready", ExpectsClaim = true };
+            var requested = new CareActivity { PersonName = "Julia", OccurredOn = new DateTime(2026, 2, 1), Description = "Asked", ExpectsClaim = true };
+            var screen = CareLedger.Compose(
+                [waiting, ready, requested],
+                [Claim(waiting, -40m), Claim(ready, -80m), Claim(requested, -50m)],
+                [Payment(ready, -80m), Payment(requested, -50m)],
+                [],
+                [new CareReimbursementRequest { ActivityId = requested.Id, AccountId = Guid.NewGuid(), Amount = 50m }]);
+
+            Assert.That(screen.QueueActivities.Select(row => row.Description), Is.EqualTo(new[] { "Ready", "Asked", "Waiting" }));
+        }
+
+        [Test]
+        public void History_WaitsUntilTheProviderRefundIsReceived()
+        {
+            var activity = Activity(expectsClaim: true);
+            var request = new CareReimbursementRequest
+            {
+                ActivityId = activity.Id,
+                AccountId = Guid.NewGuid(),
+                Amount = 512.20m,
+                TransactionId = Guid.NewGuid()
+            };
+            var open = CareLedger.Compose(
+                [activity],
+                [Claim(activity, -460.20m), Claim(activity, -52m)],
+                [Payment(activity, -586m)],
+                [],
+                [request]);
+
+            Assert.That(open.QueueActivities.Single().Refund, Is.EqualTo(73.80m));
+            Assert.That(open.History, Is.Empty);
+
+            var received = CareLedger.Compose(
+                [activity],
+                [Claim(activity, -460.20m), Claim(activity, -52m)],
+                [Payment(activity, -586m), Payment(activity, 73.80m)],
+                [],
+                [request]);
+
+            Assert.That(received.QueueActivities, Is.Empty);
+            Assert.That(received.History.Single().Refund, Is.EqualTo(0m));
+            Assert.That(received.History.Single().Status, Is.EqualTo($"Request for {512.20m:C2} completed"));
+        }
+
+        [Test]
         public void RequestReimbursement_RecordsTheDateYouAsked()
         {
             var store = new InMemoryHealthCareStore();
@@ -724,6 +798,109 @@ namespace THMS.Tests.Logic
                 Assert.That(request.Id, Is.EqualTo(id));
                 Assert.That(request.Amount, Is.EqualTo(40m));
                 Assert.That(request.RequestedOn, Is.EqualTo(new DateTime(2026, 2, 3)));
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+        }
+
+        [Test]
+        public void RequestSplit_FillsTheOpenedActivityBeforeTheOthers()
+        {
+            var crown = Guid.NewGuid();
+            var visit = Guid.NewGuid();
+            var later = Guid.NewGuid();
+            var activities = new[]
+            {
+                new CareRequestSlice(crown, 100m),
+                new CareRequestSlice(visit, 80m),
+                new CareRequestSlice(later, 50m)
+            };
+
+            Assert.That(CareRequestSplit.Ceiling(activities, 100m), Is.EqualTo(230m));
+            Assert.That(CareRequestSplit.Apply(activities, 100m), Is.EqualTo(new[] { (crown, 100m) }));
+            Assert.That(CareRequestSplit.Apply(activities, 150m), Is.EqualTo(new[] { (crown, 100m), (visit, 50m) }));
+            Assert.That(CareRequestSplit.Apply(activities, 230m), Is.EqualTo(new[]
+            {
+                (crown, 100m),
+                (visit, 80m),
+                (later, 50m)
+            }));
+        }
+
+        [Test]
+        public void Sites_SaveANameAndUrlAndComeBackByKind()
+        {
+            var care = new HealthCareOrchestrator(new InMemoryHealthCareStore());
+            care.SaveSite(new CareSite { Kind = CareSiteKind.Provider, Name = "NLUC", Url = "https://example.com/provider" });
+            care.SaveSite(new CareSite { Kind = CareSiteKind.Insurance, Name = "Cigna", Url = "https://www.cigna.com" });
+            care.SaveSite(new CareSite { Kind = CareSiteKind.Savings, Name = "Fidelity HSA", Url = "https://www.fidelity.com" });
+
+            var sites = care.Load().Sites;
+            Assert.That(sites.Select(site => site.Name), Is.EqualTo(new[] { "Cigna", "Fidelity HSA", "NLUC" }));
+            Assert.That(sites.Select(site => site.Kind), Is.EqualTo(new[]
+            {
+                CareSiteKind.Insurance, CareSiteKind.Savings, CareSiteKind.Provider
+            }));
+            Assert.That(sites.Single(site => site.Kind == CareSiteKind.Savings).Url, Is.EqualTo("https://www.fidelity.com"));
+
+            var saved = sites.Single(site => site.Kind == CareSiteKind.Insurance);
+            saved.Url = "https://my.cigna.com";
+            care.SaveSite(saved);
+            care.DeleteSite(sites.Single(site => site.Kind == CareSiteKind.Provider).Id);
+            var again = care.Load().Sites;
+            Assert.That(again.Select(site => site.Name), Is.EqualTo(new[] { "Cigna", "Fidelity HSA" }));
+            Assert.That(again.Single(site => site.Name == "Cigna").Url, Is.EqualTo("https://my.cigna.com"));
+            Assert.Throws<InvalidOperationException>(() => care.SaveSite(new CareSite { Name = "  " }));
+        }
+
+        [Test]
+        public void AddClaim_StoresTheCostSignsOnTheActivity()
+        {
+            var store = new InMemoryHealthCareStore();
+            var care = new HealthCareOrchestrator(store);
+            var activity = Activity(true);
+            care.SaveActivity(activity);
+
+            var id = care.AddClaim(activity.Id, activity.OccurredOn, " Tim ", " Clinic ", "", 42m, -14m, 0m);
+
+            var claim = store.GetClaim(id);
+            Assert.That(claim, Is.Not.Null);
+            Assert.That(claim!.ActivityId, Is.EqualTo(activity.Id));
+            Assert.That(claim.Patient, Is.EqualTo("Tim"));
+            Assert.That(claim.Provider, Is.EqualTo("Clinic"));
+            Assert.That(claim.Status, Is.EqualTo("Processed"));
+            Assert.That(claim.Billed, Is.EqualTo(-42m));
+            Assert.That(claim.PlanPaid, Is.EqualTo(14m));
+            Assert.That(claim.PatientResponsibility, Is.EqualTo(0m));
+            Assert.That(care.Load().Claims.Single(item => item.Id == id).ActivityId, Is.EqualTo(activity.Id));
+        }
+
+        [Test]
+        public void SqliteStore_RemembersASite()
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"thms-care-{Guid.NewGuid():N}.db");
+            try
+            {
+                var site = new CareSite { Kind = CareSiteKind.Savings, Name = "Fidelity HSA", Url = "https://www.fidelity.com" };
+                var store = new SQLiteHealthCareStore(path);
+                store.SaveSite(site);
+                site.Name = "Tim HSA";
+                store.SaveSite(site);
+
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                var loaded = new SQLiteHealthCareStore(path).GetSites().Single();
+                Assert.That(loaded.Id, Is.EqualTo(site.Id));
+                Assert.That(loaded.Kind, Is.EqualTo(CareSiteKind.Savings));
+                Assert.That(loaded.Name, Is.EqualTo("Tim HSA"));
+                Assert.That(loaded.Url, Is.EqualTo("https://www.fidelity.com"));
+
+                new SQLiteHealthCareStore(path).DeleteSite(site.Id);
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                Assert.That(new SQLiteHealthCareStore(path).GetSites(), Is.Empty);
             }
             finally
             {

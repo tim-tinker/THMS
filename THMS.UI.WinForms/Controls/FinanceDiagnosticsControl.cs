@@ -50,7 +50,7 @@ namespace THMS.UI.WinForms.Controls
         private void OnRunForecastDiagnostics(object sender, EventArgs e) =>
             RunGroup("Forecast Diagnostics", txtForecast, () => _forecast.Run());
 
-        private void RunGroup(string name, TextBox output, Func<List<string>> run)
+        private void RunGroup(string name, ThmsTextBox output, Func<List<string>> run)
         {
             try
             {

@@ -123,6 +123,33 @@ namespace THMS.UI.WinForms.Controls
             _categoryColumn.DataSource = CategoryOptions();
         }
 
+        private void OnEditingControlShowing(object? sender, DataGridViewEditingControlShowingEventArgs e)
+        {
+            if (_grid.CurrentCell?.OwningColumn == _categoryColumn && e.Control is ComboBox combo)
+                CategoryTreeUi.ShowAmpersands(combo);
+        }
+
+        private void OnCategoryCellPainting(object? sender, DataGridViewCellPaintingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex != _categoryColumn.Index || e.Graphics is null || e.CellStyle is null
+                || e.FormattedValue is not string text || !text.Contains('&'))
+                return;
+
+            e.Paint(e.ClipBounds, DataGridViewPaintParts.All & ~DataGridViewPaintParts.ContentForeground);
+            var selected = (e.State & DataGridViewElementStates.Selected) != 0;
+            var color = selected ? e.CellStyle.SelectionForeColor : e.CellStyle.ForeColor;
+            var bounds = e.CellBounds;
+            bounds.Inflate(-2, 0);
+            TextRenderer.DrawText(
+                e.Graphics,
+                text,
+                e.CellStyle.Font,
+                bounds,
+                color,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            e.Handled = true;
+        }
+
         public void EndEdit() => _grid.EndEdit();
 
         public List<SplitTransactionRow> ToSplitRows() =>
@@ -196,6 +223,8 @@ namespace THMS.UI.WinForms.Controls
             };
 
             _grid.Columns.AddRange(amount, _categoryColumn, type, fromAccount, toAccount, notes);
+            _grid.EditingControlShowing += OnEditingControlShowing;
+            _grid.CellPainting += OnCategoryCellPainting;
             _grid.DataError += (_, e) => e.ThrowException = false;
             _grid.CellValueChanged += (_, _) => UpdateSummary();
             _grid.CurrentCellDirtyStateChanged += (_, _) =>

@@ -793,7 +793,8 @@ namespace THMS.UI.WinForms.Controls
                 existingSplits: parent.Splits,
                 chooseMortgageSleeve: mortgageEntry,
                 mortgageSleeve: billed?.MortgageSleeve ?? MortgageSleeve.None,
-                fundingAccountId: billed?.AccountId);
+                fundingAccountId: billed?.AccountId,
+                details: TransactionEntryDetails.Describe(parent, accounts, _transactions.GetParent));
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
 
@@ -1004,7 +1005,7 @@ namespace THMS.UI.WinForms.Controls
         private const string OneTime = "One Time";
 
         private readonly ComboBox _billAccount = new();
-        private readonly TextBox _description = new();
+        private readonly ThmsTextBox _description = new();
         private readonly NumericUpDown _amount = new();
         private readonly ComboBox _billCategory = new();
         private readonly DateTimePicker _date = new();
@@ -1299,6 +1300,7 @@ namespace THMS.UI.WinForms.Controls
             combo.DataSource = items;
             WidenCategoryDropDown(combo);
             EnsureComboItems(combo);
+            CategoryTreeUi.ShowAmpersands(combo);
         }
 
         private void BindBillCategories()
@@ -1328,6 +1330,7 @@ namespace THMS.UI.WinForms.Controls
             _billCategory.DataSource = items;
             WidenCategoryDropDown(_billCategory);
             EnsureComboItems(_billCategory);
+            CategoryTreeUi.ShowAmpersands(_billCategory);
             if (_showSplit)
                 SelectSplit(_billCategory);
             else

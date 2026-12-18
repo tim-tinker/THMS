@@ -46,7 +46,7 @@ namespace THMS.UI.WinForms.Controls
             BorderStyle = BorderStyle.None,
             Dock = DockStyle.Fill
         };
-        private readonly TextBox _search = new() { PlaceholderText = "Search", Dock = DockStyle.Fill };
+        private readonly ThmsTextBox _search = new() { PlaceholderText = "Search", Dock = DockStyle.Fill };
         private readonly NumericUpDown? _amount;
         private readonly DateTimePicker _from = new() { Name = "From", Format = DateTimePickerFormat.Short };
         private readonly DateTimePicker _through = new() { Name = "Through", Format = DateTimePickerFormat.Short };

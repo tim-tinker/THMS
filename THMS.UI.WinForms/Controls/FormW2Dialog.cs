@@ -10,7 +10,7 @@ namespace THMS.UI.WinForms.Controls
         private readonly FormW2 _form;
         private readonly PersonField _person;
         private readonly NumericUpDown _taxYear = Year("TaxYear");
-        private readonly TextBox _employer = new() { Name = "Employer", MaxLength = 120 };
+        private readonly ThmsTextBox _employer = new() { Name = "Employer", MaxLength = 120 };
         private readonly NumericUpDown _wages = Money("Wages");
         private readonly NumericUpDown _socialSecurity = Money("SocialSecurityWages");
         private readonly NumericUpDown _traditional = Money("Traditional401k");

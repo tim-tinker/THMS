@@ -45,7 +45,7 @@ namespace THMS.UI.WinForms.Controls
         private string? _categoryFilter;
         private string _descriptionSearch = "";
         private bool _suppressBalanceRecompute;
-        private TextBox txtDescriptionSearch = null!;
+        private ThmsTextBox txtDescriptionSearch = null!;
 
         public event EventHandler? DataChanged;
 
@@ -346,7 +346,7 @@ namespace THMS.UI.WinForms.Controls
                 Text = "Description:",
                 TextAlign = ContentAlignment.MiddleLeft
             };
-            txtDescriptionSearch = new TextBox
+            txtDescriptionSearch = new ThmsTextBox
             {
                 AutoSize = false,
                 Anchor = AnchorStyles.Left,
@@ -1285,7 +1285,8 @@ namespace THMS.UI.WinForms.Controls
                 mortgageSleeve: parent is BaseSingleAccountTransaction single ? single.MortgageSleeve : MortgageSleeve.None,
                 fundingAccountId: parent is BaseSingleAccountTransaction funded && funded.AccountId != Guid.Empty
                     ? funded.AccountId
-                    : view.AccountId);
+                    : view.AccountId,
+                details: TransactionEntryDetails.Describe(parent, accounts, _txOrchestrator.GetParent));
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
 

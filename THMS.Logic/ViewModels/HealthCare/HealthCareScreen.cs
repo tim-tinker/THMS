@@ -74,6 +74,7 @@ namespace THMS.Logic.ViewModels.HealthCare
         public string Description { get; init; } = "";
         public decimal Amount { get; init; }
         public decimal Ready { get; init; }
+        public decimal Refund { get; init; }
         public string Status { get; init; } = "";
         public IReadOnlyList<CareQueueRow> Requests { get; init; } = [];
     }
@@ -115,5 +116,8 @@ namespace THMS.Logic.ViewModels.HealthCare
         public IReadOnlyList<CareUncoveredExpense> Uncovered { get; init; } = [];
         public IReadOnlyList<CareQueueRow> Queue { get; init; } = [];
         public IReadOnlyList<CareQueueActivity> QueueActivities { get; init; } = [];
+        public IReadOnlyList<CareYearRow> HistoryYears { get; init; } = [];
+        public IReadOnlyList<CareQueueActivity> History { get; init; } = [];
+        public IReadOnlyList<CareSite> Sites { get; init; } = [];
     }
 }

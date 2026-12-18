@@ -17,7 +17,7 @@ namespace THMS.UI.WinForms.Controls
         {
             components = new System.ComponentModel.Container();
             lblName = new Label();
-            txtName = new TextBox();
+            txtName = new ThmsTextBox();
             lblParent = new Label();
             cmbParent = new ComboBox();
             lblRole = new Label();
@@ -99,7 +99,7 @@ namespace THMS.UI.WinForms.Controls
         #endregion
 
         private Label lblName;
-        private TextBox txtName;
+        private ThmsTextBox txtName;
         private Label lblParent;
         private ComboBox cmbParent;
         private Label lblRole;

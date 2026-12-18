@@ -8,7 +8,7 @@ namespace THMS.UI.WinForms.Controls
         private ThmsButton btnRunUpdate;
         private ThmsButton btnClear;
         private Label lblStatus;
-        private TextBox txtSummary;
+        private ThmsTextBox txtSummary;
 
         protected override void Dispose(bool disposing)
         {
@@ -25,7 +25,7 @@ namespace THMS.UI.WinForms.Controls
             btnRunUpdate = new ThmsButton();
             btnClear = new ThmsButton();
             lblStatus = new Label();
-            txtSummary = new TextBox();
+            txtSummary = new ThmsTextBox();
             pnlActions.SuspendLayout();
             SuspendLayout();
 

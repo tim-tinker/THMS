@@ -7,7 +7,7 @@ namespace THMS.UI.WinForms.Controls
     {
         private readonly HouseholdPersonOrchestrator _people;
         private readonly HouseholdPerson _person;
-        private readonly TextBox _name = new() { Name = "Name", MaxLength = 80 };
+        private readonly ThmsTextBox _name = new() { Name = "Name", MaxLength = 80 };
         private readonly NumericUpDown _birthYear = new()
         {
             Name = "BirthYear",

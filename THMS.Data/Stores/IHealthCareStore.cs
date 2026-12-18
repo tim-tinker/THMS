@@ -28,5 +28,9 @@ namespace THMS.Data.Stores
 
         CareClaimColumnMap? GetClaimColumnMap(string headerKey);
         void SaveClaimColumnMap(CareClaimColumnMap map);
+
+        IReadOnlyList<CareSite> GetSites();
+        void SaveSite(CareSite site);
+        void DeleteSite(Guid id);
     }
 }

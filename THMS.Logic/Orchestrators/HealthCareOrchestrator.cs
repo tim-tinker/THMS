@@ -24,12 +24,17 @@ namespace THMS.Logic.Orchestrators
         public HealthCareScreen Load()
         {
             StoreCostsAsNegative();
+            var sites = _store.GetSites()
+                .OrderBy(site => site.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(site => site.Kind)
+                .ToList();
             return CareLedger.Compose(
                 _store.GetActivities(),
                 _store.GetClaims(),
                 _store.GetPayments(),
                 _store.GetUncoveredExpenses(),
-                _store.GetRequests());
+                _store.GetRequests(),
+                sites);
         }
 
         public bool AlignPaymentSigns(IReadOnlyDictionary<Guid, decimal> transactionAmounts)
@@ -164,6 +169,51 @@ namespace THMS.Logic.Orchestrators
 
             return (added, updated);
         }
+
+        public Guid AddClaim(
+            Guid activityId,
+            DateTime serviceDate,
+            string patient,
+            string provider,
+            string status,
+            decimal billed,
+            decimal planPaid,
+            decimal patientResponsibility)
+        {
+            RequireActivity(activityId);
+            patient = (patient ?? "").Trim();
+            provider = (provider ?? "").Trim();
+            status = (status ?? "").Trim();
+            if (patient.Length == 0)
+                throw new InvalidOperationException("Patient is required.");
+            if (provider.Length == 0)
+                throw new InvalidOperationException("Provider is required.");
+            var claim = new CareClaim
+            {
+                ActivityId = activityId,
+                ServiceDate = serviceDate.Date,
+                Patient = patient,
+                Provider = provider,
+                Status = status.Length == 0 ? "Processed" : status,
+                Billed = Cost(billed),
+                PlanPaid = Offset(planPaid),
+                PatientResponsibility = Cost(patientResponsibility)
+            };
+            _store.SaveClaim(claim);
+            return claim.Id;
+        }
+
+        public void SaveSite(CareSite site)
+        {
+            ArgumentNullException.ThrowIfNull(site);
+            site.Name = (site.Name ?? "").Trim();
+            site.Url = (site.Url ?? "").Trim();
+            if (site.Name.Length == 0)
+                throw new InvalidOperationException("Name is required.");
+            _store.SaveSite(site);
+        }
+
+        public void DeleteSite(Guid id) => _store.DeleteSite(id);
 
         public void LinkClaim(Guid claimId, Guid activityId)
         {

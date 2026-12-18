@@ -2,7 +2,7 @@ namespace THMS.UI.WinForms.Controls
 {
     internal sealed class CareUncoveredDialog : Form
     {
-        private readonly TextBox _description = new() { Name = "Description", MaxLength = 200 };
+        private readonly ThmsTextBox _description = new() { Name = "Description", MaxLength = 200 };
         private readonly NumericUpDown _amount = MoneyInput("Amount");
 
         public CareUncoveredDialog()

@@ -927,7 +927,8 @@ namespace THMS.UI.WinForms.Controls
                 categoryIsSplit: true,
                 accounts: accounts,
                 existingSplits: existing,
-                fundingAccountId: ownerId);
+                fundingAccountId: ownerId,
+                details: TransactionEntryDetails.Describe(parent, accounts, _transactions.GetParent));
             if (editor.ShowDialog(FindForm()) != DialogResult.OK)
                 return;
 

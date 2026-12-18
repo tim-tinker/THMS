@@ -7,23 +7,23 @@ namespace THMS.UI.WinForms.Controls
         private Panel pnlAccounts;
         private Label lblAccounts;
         private ThmsButton btnRunAccounts;
-        private TextBox txtAccounts;
+        private ThmsTextBox txtAccounts;
         private Panel pnlTransactions;
         private Label lblTransactions;
         private ThmsButton btnRunTransactions;
-        private TextBox txtTransactions;
+        private ThmsTextBox txtTransactions;
         private Panel pnlSplits;
         private Label lblSplits;
         private ThmsButton btnRunSplits;
-        private TextBox txtSplits;
+        private ThmsTextBox txtSplits;
         private Panel pnlLoans;
         private Label lblLoans;
         private ThmsButton btnRunLoans;
-        private TextBox txtLoans;
+        private ThmsTextBox txtLoans;
         private Panel pnlForecast;
         private Label lblForecast;
         private ThmsButton btnRunForecast;
-        private TextBox txtForecast;
+        private ThmsTextBox txtForecast;
         private Label lblStatus;
 
         protected override void Dispose(bool disposing)
@@ -39,23 +39,23 @@ namespace THMS.UI.WinForms.Controls
             pnlAccounts = new Panel();
             lblAccounts = new Label();
             btnRunAccounts = new ThmsButton();
-            txtAccounts = new TextBox();
+            txtAccounts = new ThmsTextBox();
             pnlTransactions = new Panel();
             lblTransactions = new Label();
             btnRunTransactions = new ThmsButton();
-            txtTransactions = new TextBox();
+            txtTransactions = new ThmsTextBox();
             pnlSplits = new Panel();
             lblSplits = new Label();
             btnRunSplits = new ThmsButton();
-            txtSplits = new TextBox();
+            txtSplits = new ThmsTextBox();
             pnlLoans = new Panel();
             lblLoans = new Label();
             btnRunLoans = new ThmsButton();
-            txtLoans = new TextBox();
+            txtLoans = new ThmsTextBox();
             pnlForecast = new Panel();
             lblForecast = new Label();
             btnRunForecast = new ThmsButton();
-            txtForecast = new TextBox();
+            txtForecast = new ThmsTextBox();
             lblStatus = new Label();
             layout.SuspendLayout();
             pnlAccounts.SuspendLayout();
@@ -130,7 +130,7 @@ namespace THMS.UI.WinForms.Controls
             Panel panel,
             Label label,
             Button button,
-            TextBox output,
+            ThmsTextBox output,
             string key,
             string header,
             string buttonText,

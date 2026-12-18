@@ -10,10 +10,10 @@ namespace THMS.UI.WinForms.Controls
         private readonly AssetOrchestrator _orchestrator;
         private readonly Asset? _existing;
         private readonly ComboBox _kind = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-        private readonly TextBox _name = new();
-        private readonly TextBox _category = new();
+        private readonly ThmsTextBox _name = new();
+        private readonly ThmsTextBox _category = new();
         private readonly ComboBox _howAcquired = new() { DropDownStyle = ComboBoxStyle.DropDown };
-        private readonly TextBox _notes = new() { Multiline = true, Height = 48 };
+        private readonly ThmsTextBox _notes = new() { Multiline = true, Height = 48 };
         private readonly DateTimePicker _acquired = new() { Format = DateTimePickerFormat.Short, ShowCheckBox = true };
         private readonly NumericUpDown _cost = MoneyBox();
         private readonly ComboBox _secured = new() { DropDownStyle = ComboBoxStyle.DropDownList };
@@ -24,19 +24,19 @@ namespace THMS.UI.WinForms.Controls
         };
         private readonly Dictionary<Guid, Account> _securableById = [];
         private Control? _keepItRow;
-        private readonly TextBox _address = new();
-        private readonly TextBox _cad = new();
-        private readonly TextBox _taxAccount = new();
+        private readonly ThmsTextBox _address = new();
+        private readonly ThmsTextBox _cad = new();
+        private readonly ThmsTextBox _taxAccount = new();
         private readonly NumericUpDown _acres = new() { DecimalPlaces = 4, Maximum = 100000m, Width = 120 };
-        private readonly TextBox _roll = new();
-        private readonly TextBox _legal = new() { Multiline = true, Height = 44 };
+        private readonly ThmsTextBox _roll = new();
+        private readonly ThmsTextBox _legal = new() { Multiline = true, Height = 44 };
         private readonly ComboBox _assessmentMethod = new() { DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly ComboBox _levyMethod = new() { DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly ComboBox _vehicles = new() { DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly NumericUpDown _year = new() { Minimum = 1900, Maximum = 2100, Width = 80 };
-        private readonly TextBox _make = new();
-        private readonly TextBox _model = new();
-        private readonly TextBox _vin = new();
+        private readonly ThmsTextBox _make = new();
+        private readonly ThmsTextBox _model = new();
+        private readonly ThmsTextBox _vin = new();
         private readonly ComboBox _powertrain = new() { DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly NumericUpDown _capacity = new()
         {

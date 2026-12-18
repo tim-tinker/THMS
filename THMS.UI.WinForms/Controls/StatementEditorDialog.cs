@@ -33,7 +33,7 @@ namespace THMS.UI.WinForms.Controls
         private DateTimePicker dtStatementDate = null!;
         private DateTimePicker dtDueDate = null!;
         private NumericUpDown numAmountDue = null!;
-        private TextBox txtNotes = null!;
+        private ThmsTextBox txtNotes = null!;
         private Label? lblPeriod;
         private Label? lblPreviousBalance;
         private Label? lblAvailableCredit;
@@ -375,7 +375,7 @@ namespace THMS.UI.WinForms.Controls
             numStatementBalance = MoneyBox(allowNegative: true);
             numEscrowBalance = MoneyBox();
             numStatementBalance.Font = new Font(Font, FontStyle.Bold);
-            txtNotes = new TextBox
+            txtNotes = new ThmsTextBox
             {
                 Multiline = true,
                 ScrollBars = ScrollBars.Vertical,

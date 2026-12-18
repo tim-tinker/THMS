@@ -29,7 +29,7 @@ namespace THMS.UI.WinForms.Controls
             };
 
             var findings = orchestrator.Run();
-            var text = new TextBox
+            var text = new ThmsTextBox
             {
                 Dock = DockStyle.Fill,
                 Multiline = true,

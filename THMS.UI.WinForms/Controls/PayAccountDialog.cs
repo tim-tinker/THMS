@@ -17,7 +17,7 @@ namespace THMS.UI.WinForms.Controls
         private readonly BindingList<PromotionPayRow> _promotions = [];
         private readonly NumericUpDown _amount = new();
         private readonly DateTimePicker _date = new();
-        private readonly TextBox _description = new();
+        private readonly ThmsTextBox _description = new();
         private readonly ComboBox _category = new();
         private readonly ThmsButton _save = new() { Text = "Save" };
 

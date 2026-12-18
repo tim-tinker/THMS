@@ -32,7 +32,7 @@ namespace THMS.UI.WinForms.Controls
         private readonly NumericUpDown _balanceUnchanged = ReadOnlySigned("BalanceIfUnchanged");
         private readonly NumericUpDown _balanceRest = ReadOnlySigned("BalanceIfRestOfYear");
         private readonly NumericUpDown _balanceFull = ReadOnlySigned("BalanceIfFullYear");
-        private readonly TextBox _explanation = new()
+        private readonly ThmsTextBox _explanation = new()
         {
             Name = "Explanation",
             ReadOnly = true,

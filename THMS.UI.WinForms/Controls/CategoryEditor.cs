@@ -57,6 +57,7 @@ namespace THMS.UI.WinForms.Controls
             cmbParent.DisplayMember = nameof(CategoryParentOption.Name);
             cmbParent.ValueMember = nameof(CategoryParentOption.Id);
             cmbParent.DataSource = items;
+            CategoryTreeUi.ShowAmpersands(cmbParent);
             cmbParent.SelectedIndexChanged += (_, _) => BindRole();
 
             if (_existing is null)

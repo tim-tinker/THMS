@@ -11,7 +11,7 @@ namespace THMS.UI.WinForms.Controls
         private readonly Payslip _payslip;
         private readonly ToolTip _tips = new() { ShowAlways = true };
         private readonly PersonField _person;
-        private readonly TextBox _employer = new() { Name = "Employer", MaxLength = 120 };
+        private readonly ThmsTextBox _employer = new() { Name = "Employer", MaxLength = 120 };
         private readonly DateTimePicker _payDate = new() { Format = DateTimePickerFormat.Short, Name = "PayDate" };
         private readonly NumericUpDown _gross = Money("Gross");
         private readonly NumericUpDown _grossYearToDate = Money("GrossYearToDate");

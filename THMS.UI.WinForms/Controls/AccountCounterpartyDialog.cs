@@ -8,7 +8,7 @@ namespace THMS.UI.WinForms.Controls
         private readonly ComboBox _counterparty = new();
         private readonly NumericUpDown _amount = new();
         private readonly DateTimePicker _date = new();
-        private readonly TextBox _description = new();
+        private readonly ThmsTextBox _description = new();
         private readonly ComboBox? _category;
         private bool _categoryChosen;
 

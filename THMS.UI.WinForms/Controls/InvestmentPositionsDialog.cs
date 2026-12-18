@@ -266,8 +266,8 @@ namespace THMS.UI.WinForms.Controls
         private InvestmentHistoryColumnMap? _historyMap;
         private Guid? _targetAccountId;
         private IReadOnlyDictionary<Guid, string> _accountNames = new Dictionary<Guid, string>();
-        private readonly TextBox _path = new() { Width = 560 };
-        private readonly TextBox _messages = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Height = 88, Dock = DockStyle.Top };
+        private readonly ThmsTextBox _path = new() { Width = 560 };
+        private readonly ThmsTextBox _messages = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Height = 88, Dock = DockStyle.Top };
         private readonly DataGridView _changes = new()
         {
             ReadOnly = true,
@@ -362,7 +362,7 @@ namespace THMS.UI.WinForms.Controls
             }
         }
 
-        private void AddFileRow(TableLayoutPanel fields, int row, string label, TextBox path)
+        private void AddFileRow(TableLayoutPanel fields, int row, string label, ThmsTextBox path)
         {
             fields.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             fields.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 8, 0, 0) }, 0, row);
@@ -374,7 +374,7 @@ namespace THMS.UI.WinForms.Controls
             fields.Controls.Add(browse, 2, row);
         }
 
-        private void Browse(TextBox target)
+        private void Browse(ThmsTextBox target)
         {
             using var dialog = new OpenFileDialog
             {

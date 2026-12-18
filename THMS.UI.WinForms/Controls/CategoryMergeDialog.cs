@@ -42,10 +42,12 @@ namespace THMS.UI.WinForms.Controls
             cmbSource.DisplayMember = nameof(MergeOption.Name);
             cmbSource.ValueMember = nameof(MergeOption.Id);
             cmbSource.DataSource = sources;
+            CategoryTreeUi.ShowAmpersands(cmbSource);
 
             cmbTarget.DisplayMember = nameof(MergeOption.Name);
             cmbTarget.ValueMember = nameof(MergeOption.Id);
             cmbTarget.DataSource = items.ToList();
+            CategoryTreeUi.ShowAmpersands(cmbTarget);
 
             if (_preferredSourceId is Guid sourceId)
             {

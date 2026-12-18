@@ -6,7 +6,7 @@ namespace THMS.UI.WinForms.Controls
         private TableLayoutPanel layout;
         private Panel pnlFileImport;
         private Label lblFileImport;
-        private TextBox txtFilePaths;
+        private ThmsTextBox txtFilePaths;
         private ThmsButton btnBrowseFiles;
         private ThmsButton btnImportFiles;
         private Label lblFileHelp;
@@ -30,7 +30,7 @@ namespace THMS.UI.WinForms.Controls
             layout = new TableLayoutPanel();
             pnlFileImport = new Panel();
             lblFileImport = new Label();
-            txtFilePaths = new TextBox();
+            txtFilePaths = new ThmsTextBox();
             btnBrowseFiles = new ThmsButton();
             btnImportFiles = new ThmsButton();
             lblFileHelp = new Label();

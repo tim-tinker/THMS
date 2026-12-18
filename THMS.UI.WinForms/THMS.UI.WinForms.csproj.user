@@ -58,6 +58,9 @@
     <Compile Update="Controls\CareClaimColumnMapDialog.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="Controls\CareClaimDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="Controls\CareLinkActivityDialog.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -65,6 +68,9 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="Controls\CareRequestDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Controls\CareSiteDialog.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="Controls\CareUncoveredDialog.cs">
@@ -191,6 +197,9 @@
       <SubType>Component</SubType>
     </Compile>
     <Compile Update="Controls\ThmsTabControl.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Update="Controls\ThmsTextBox.cs">
       <SubType>Component</SubType>
     </Compile>
     <Compile Update="Controls\TransactionColumnMapDialog.cs">

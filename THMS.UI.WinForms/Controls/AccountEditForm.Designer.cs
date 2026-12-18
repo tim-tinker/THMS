@@ -8,16 +8,16 @@ namespace THMS.UI.WinForms.Controls
         private ComboBox cmbAccountType;
 
         private Label lblName;
-        private TextBox txtName;
+        private ThmsTextBox txtName;
 
         private Label lblInstitution;
-        private TextBox txtInstitution;
+        private ThmsTextBox txtInstitution;
 
         private Label lblAccountNumber;
-        private TextBox txtAccountNumber;
+        private ThmsTextBox txtAccountNumber;
 
         private Label lblUrl;
-        private TextBox txtUrl;
+        private ThmsTextBox txtUrl;
 
         private Panel pnlAutoPay;
         private CheckBox chkAutoPay;
@@ -99,7 +99,7 @@ namespace THMS.UI.WinForms.Controls
         private CheckBox chkInvestImportOnly;
 
         private Label lblInternalPurpose;
-        private TextBox txtInternalPurpose;
+        private ThmsTextBox txtInternalPurpose;
         private Label lblUntrackedHint;
 
         private Panel pnlButtons;
@@ -132,16 +132,16 @@ namespace THMS.UI.WinForms.Controls
             cmbAccountType.SelectedIndexChanged += OnAccountTypeChanged;
 
             lblName = FieldLabel("Name:", 20, 56, labelWidth);
-            txtName = new TextBox { Left = fieldLeft, Top = 56, Width = fieldWidth };
+            txtName = new ThmsTextBox { Left = fieldLeft, Top = 56, Width = fieldWidth };
 
             lblInstitution = FieldLabel("Institution:", 20, 92, labelWidth);
-            txtInstitution = new TextBox { Left = fieldLeft, Top = 92, Width = fieldWidth };
+            txtInstitution = new ThmsTextBox { Left = fieldLeft, Top = 92, Width = fieldWidth };
 
             lblAccountNumber = FieldLabel("Account Number:", 20, 128, labelWidth);
-            txtAccountNumber = new TextBox { Left = fieldLeft, Top = 128, Width = fieldWidth };
+            txtAccountNumber = new ThmsTextBox { Left = fieldLeft, Top = 128, Width = fieldWidth };
 
             lblUrl = FieldLabel("Website URL:", 20, 164, labelWidth);
-            txtUrl = new TextBox { Left = fieldLeft, Top = 164, Width = fieldWidth };
+            txtUrl = new ThmsTextBox { Left = fieldLeft, Top = 164, Width = fieldWidth };
 
             pnlAutoPay = new Panel { Left = 20, Top = 200, Width = 400, Height = 72 };
             chkAutoPay = new CheckBox
@@ -387,7 +387,7 @@ namespace THMS.UI.WinForms.Controls
             });
 
             lblInternalPurpose = FieldLabel("Purpose:", 10, 8, 150);
-            txtInternalPurpose = new TextBox { Left = panelFieldLeft, Top = 8, Width = 200 };
+            txtInternalPurpose = new ThmsTextBox { Left = panelFieldLeft, Top = 8, Width = 200 };
 
             pnlInternal.Controls.AddRange(new Control[] {
                 lblInternalPurpose, txtInternalPurpose

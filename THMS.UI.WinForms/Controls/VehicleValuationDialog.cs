@@ -230,7 +230,7 @@ namespace THMS.UI.WinForms.Controls
 
         protected static Control ReadOnlyRow(string caption, string value)
         {
-            var box = new TextBox
+            var box = new ThmsTextBox
             {
                 Text = value,
                 ReadOnly = true,

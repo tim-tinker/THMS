@@ -36,7 +36,7 @@ namespace THMS.UI.WinForms.Controls
         private readonly NumericUpDown _otherIncome = Money("OtherIncome");
         private readonly NumericUpDown _deductions = Money("Deductions");
         private readonly NumericUpDown _extra = Money("ExtraWithholding");
-        private readonly TextBox _notes = new()
+        private readonly ThmsTextBox _notes = new()
         {
             Name = "Notes",
             MaxLength = 500,

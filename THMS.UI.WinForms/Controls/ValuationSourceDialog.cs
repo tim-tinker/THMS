@@ -7,8 +7,8 @@ namespace THMS.UI.WinForms.Controls
     {
         private readonly AssetOrchestrator _orchestrator;
         private readonly ValuationSource _source;
-        private readonly TextBox _name = new() { Name = "SourceName" };
-        private readonly TextBox _website = new() { Name = "Website" };
+        private readonly ThmsTextBox _name = new() { Name = "SourceName" };
+        private readonly ThmsTextBox _website = new() { Name = "Website" };
         private readonly CheckBox _property = new() { Text = "Property", AutoSize = true };
         private readonly CheckBox _vehicles = new() { Text = "Vehicles", AutoSize = true };
         private readonly CheckBox _personal = new() { Text = "Personal property", AutoSize = true };

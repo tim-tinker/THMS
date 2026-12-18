@@ -10,7 +10,7 @@ namespace THMS.UI.WinForms.Controls
         private readonly ComboBox _to = new();
         private readonly NumericUpDown _amount = new();
         private readonly DateTimePicker _date = new();
-        private readonly TextBox _description = new();
+        private readonly ThmsTextBox _description = new();
         private readonly ThmsButton _transfer = new() { Text = "Transfer" };
 
         public Guid ToAccountId { get; private set; }

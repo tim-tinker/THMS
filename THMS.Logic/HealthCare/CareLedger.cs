@@ -10,7 +10,8 @@ namespace THMS.Logic.HealthCare
             IReadOnlyList<CareClaim> claims,
             IReadOnlyList<CarePayment> payments,
             IReadOnlyList<CareUncoveredExpense> uncovered,
-            IReadOnlyList<CareReimbursementRequest> requests)
+            IReadOnlyList<CareReimbursementRequest> requests,
+            IReadOnlyList<CareSite>? sites = null)
         {
             var queues = activities.ToDictionary(
                 activity => activity.Id,
@@ -21,6 +22,8 @@ namespace THMS.Logic.HealthCare
                 .ThenBy(activity => activity.PersonName, StringComparer.OrdinalIgnoreCase)
                 .Select(activity => ToRow(activity, claims, payments, uncovered, queues[activity.Id]))
                 .ToList();
+            var history = HistoryWork(activities, queues);
+            var historyIds = history.Select(row => row.ActivityId).ToHashSet();
             return new HealthCareScreen
             {
                 Years = YearRows(activityRows, claims),
@@ -34,13 +37,10 @@ namespace THMS.Logic.HealthCare
                     .ThenBy(row => row.Date)
                     .ThenBy(row => row.Person, StringComparer.OrdinalIgnoreCase)
                     .ToList(),
-                QueueActivities = activities
-                    .Select(activity => ToQueueActivity(queues[activity.Id]))
-                    .Where(row => row is not null)
-                    .Select(row => row!)
-                    .OrderBy(row => row.Date)
-                    .ThenBy(row => row.Person, StringComparer.OrdinalIgnoreCase)
-                    .ToList()
+                QueueActivities = QueueWork(activities, queues),
+                HistoryYears = YearRows(activityRows.Where(row => historyIds.Contains(row.Id)).ToList(), claims),
+                History = history,
+                Sites = sites?.ToList() ?? []
             };
         }
 
@@ -261,6 +261,47 @@ namespace THMS.Logic.HealthCare
             return "No payment yet";
         }
 
+        private static List<CareQueueActivity> QueueWork(
+            IReadOnlyList<CareActivity> activities,
+            IReadOnlyDictionary<Guid, IReadOnlyList<CareQueueRow>> queues) =>
+            activities
+                .Select(activity => (activity, rows: queues[activity.Id]))
+                .Where(item => item.rows.Count > 0 && !IsComplete(item.rows))
+                .OrderBy(item => WorkRank(item.rows))
+                .ThenBy(item => item.activity.OccurredOn)
+                .ThenBy(item => item.activity.PersonName, StringComparer.OrdinalIgnoreCase)
+                .Select(item => ToQueueActivity(item.rows)!)
+                .ToList();
+
+        private static List<CareQueueActivity> HistoryWork(
+            IReadOnlyList<CareActivity> activities,
+            IReadOnlyDictionary<Guid, IReadOnlyList<CareQueueRow>> queues) =>
+            activities
+                .Select(activity => queues[activity.Id])
+                .Where(IsComplete)
+                .Select(rows => ToQueueActivity(rows)!)
+                .OrderBy(row => row.Date)
+                .ThenBy(row => row.Person, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+        private static bool IsComplete(IReadOnlyList<CareQueueRow> rows) =>
+            rows.Count > 0 && rows.All(row => row.Kind == CareQueueKind.Reconciled);
+
+        private static int WorkRank(IReadOnlyList<CareQueueRow> rows)
+        {
+            if (rows.Any(row => row.Kind == CareQueueKind.ReadyToReimburse))
+                return 0;
+            if (rows.Any(row => row.Kind == CareQueueKind.ProviderRefund))
+                return 1;
+            if (rows.Any(row => row.Kind == CareQueueKind.Requested))
+                return 2;
+            if (rows.Any(row => row.Kind == CareQueueKind.ClaimWaitingForPayment))
+                return 3;
+            if (rows.Any(row => row.Kind == CareQueueKind.PaidWaitingForClaim))
+                return 4;
+            return 5;
+        }
+
         private static CareQueueActivity? ToQueueActivity(IReadOnlyList<CareQueueRow> rows)
         {
             if (rows.Count == 0)
@@ -270,13 +311,16 @@ namespace THMS.Logic.HealthCare
                 .Where(row => row.Kind is CareQueueKind.Requested or CareQueueKind.Reconciled)
                 .ToList();
             var ready = Cents(rows.Where(row => row.Kind == CareQueueKind.ReadyToReimburse).Sum(row => row.Amount));
-            var requested = Cents(requests.Sum(row => row.Amount));
+            var open = Cents(requests.Where(row => row.Kind == CareQueueKind.Requested).Sum(row => row.Amount));
+            var completed = Cents(requests.Where(row => row.Kind == CareQueueKind.Reconciled).Sum(row => row.Amount));
             var parts = rows
                 .Where(row => row.Kind is not CareQueueKind.Requested and not CareQueueKind.Reconciled)
                 .Select(row => row.Kind == CareQueueKind.ProviderRefund ? $"Provider refund {row.Amount:C2}" : row.Status)
                 .ToList();
-            if (requested > 0)
-                parts.Add($"Requested {requested:C2}");
+            if (open > 0)
+                parts.Add($"Requested {open:C2}");
+            if (completed > 0)
+                parts.Add($"Request for {completed:C2} completed");
             return new CareQueueActivity
             {
                 ActivityId = first.ActivityId,
@@ -285,6 +329,7 @@ namespace THMS.Logic.HealthCare
                 Description = first.Description,
                 Amount = ActivityAmount(rows),
                 Ready = ready,
+                Refund = Cents(rows.Where(row => row.Kind == CareQueueKind.ProviderRefund).Sum(row => row.Amount)),
                 Status = JoinStatus(parts),
                 Requests = requests
             };

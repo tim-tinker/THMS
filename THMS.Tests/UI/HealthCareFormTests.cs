@@ -26,12 +26,14 @@ namespace THMS.Tests.UI
             {
                 "Activities",
                 "Unattached Claims",
-                "Reimbursements"
+                "Reimbursements",
+                "Accounts"
             }));
             var reimbursementTabs = All(form).OfType<TabControl>().Single(control => control.Name == "ReimbursementTabs");
             Assert.That(reimbursementTabs.TabPages.Cast<TabPage>().Select(page => page.Text), Is.EqualTo(new[]
             {
                 "Queue",
+                "History",
                 "Records"
             }));
             var text = string.Join("\n", All(form).Select(control => control.Text));
@@ -56,9 +58,23 @@ namespace THMS.Tests.UI
                 "UnattachedClaims",
                 "ReimbursementQueue",
                 "ReimbursementRequests",
+                "HistoryYears",
+                "HistoryActivities",
+                "HistoryRequests",
                 "ReimbursementRecords",
-                "ReimbursementActivities"
+                "ReimbursementActivities",
+                "InsuranceSites",
+                "SavingsSites",
+                "ProviderSites"
             }));
+            foreach (var name in new[] { "InsuranceSites", "SavingsSites", "ProviderSites" })
+            {
+                var sites = All(form).OfType<DataGridView>().Single(grid => grid.Name == name);
+                Assert.That(sites.Columns.Cast<DataGridViewColumn>().Select(column => column.HeaderText), Is.EqualTo(new[]
+                {
+                    "Name", "Website"
+                }));
+            }
             Assert.That(All(form).OfType<SplitContainer>().Select(split => split.Name), Is.EquivalentTo(new[]
             {
                 "YearSplit",
@@ -66,10 +82,24 @@ namespace THMS.Tests.UI
                 "ClaimSplit",
                 "PaymentSplit",
                 "QueueSplit",
-                "RecordSplit"
+                "HistoryYearSplit",
+                "HistorySplit",
+                "RecordSplit",
+                "AccountsSplit",
+                "SiteSplit"
             }));
             Assert.That(All(form).OfType<SplitContainer>().Where(split => split.Orientation == Orientation.Horizontal).Select(split => split.Name),
-                Is.EqualTo(new[] { "YearSplit", "BandSplit", "QueueSplit", "RecordSplit" }));
+                Is.EqualTo(new[] { "YearSplit", "BandSplit", "QueueSplit", "HistoryYearSplit", "HistorySplit", "RecordSplit", "AccountsSplit" }));
+            var historyYears = All(form).OfType<DataGridView>().Single(grid => grid.Name == "HistoryYears");
+            Assert.That(historyYears.Columns.Cast<DataGridViewColumn>().Select(column => column.HeaderText), Is.EqualTo(new[]
+            {
+                "Year", "Activities", "Billed", "Plan paid", "Patient responsibility", "Paid", "Uncovered"
+            }));
+            var history = All(form).OfType<DataGridView>().Single(grid => grid.Name == "HistoryActivities");
+            Assert.That(history.Columns.Cast<DataGridViewColumn>().Select(column => column.HeaderText), Is.EqualTo(new[]
+            {
+                "Date", "Person", "Description", "Amount", "Status"
+            }));
 
             form.ClientSize = new Size(1280, 800);
             form.Show();
@@ -226,7 +256,18 @@ namespace THMS.Tests.UI
                 var tabs = All(form).OfType<TabControl>().Single(control => control.Name == "HealthCareTabs");
                 tabs.SelectedIndex = 2;
                 var queue = All(form).OfType<DataGridView>().Single(grid => grid.Name == "ReimbursementQueue");
+                Assert.That(queue.SelectionMode, Is.EqualTo(DataGridViewSelectionMode.FullRowSelect));
+                Assert.That(queue.MultiSelect, Is.True);
                 Assert.That(Values(queue, "Description"), Is.EqualTo(new object[] { "Older", "Newer" }));
+                queue.ClearSelection();
+                queue.Rows[0].Selected = true;
+                queue.Rows[1].Selected = true;
+                Assert.That(All(form).OfType<Button>().Single(button => button.Name == "RequestReimbursement").Enabled, Is.True);
+                Assert.That(HealthCareForm.RequestTotal(new[]
+                {
+                    (CareQueueActivity)queue.Rows[0].DataBoundItem!,
+                    (CareQueueActivity)queue.Rows[1].DataBoundItem!
+                }), Is.EqualTo(200m));
 
                 form.RequestAmount(newer.Id, newer.OccurredOn, Guid.NewGuid(), 100m, new DateTime(2026, 1, 9));
 
@@ -333,6 +374,9 @@ namespace THMS.Tests.UI
                 Assert.That(stack.ColumnStyles[0].Width, Is.GreaterThanOrEqualTo(target.PreferredSize.Width + target.Margin.Horizontal));
                 var date = dialog.Controls.Find("RequestedOn", true).OfType<DateTimePicker>().Single();
                 Assert.That(date.Value.Date, Is.EqualTo(DateTime.Today));
+                Assert.That(labels, Does.Contain("Source"));
+                var source = dialog.Controls.Find("Source", true).OfType<ComboBox>().Single();
+                Assert.That(source.Items, Is.Empty);
                 using var form = new HealthCareForm();
                 var requests = All(form).OfType<DataGridView>().Single(grid => grid.Name == "ReimbursementRequests");
                 Assert.That(requests.Columns["RequestedOn"]!.HeaderText, Is.EqualTo("Requested"));
@@ -347,6 +391,194 @@ namespace THMS.Tests.UI
                 {
                     "Date", "Assigned", "Total", "Person", "Description"
                 }));
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        }
+
+        [Test]
+        [Apartment(ApartmentState.STA)]
+        public void RequestDialog_LinksTheSelectedSavingsAccount()
+        {
+            var checking = new BankAccount { Name = "WF Checking", Institution = "Wells Fargo", AccountNumber = "1" };
+            var julia = new CareSite { Kind = CareSiteKind.Savings, Name = "Julia HSA", Url = "https://julia.example" };
+            var tim = new CareSite
+            {
+                Kind = CareSiteKind.Savings,
+                Name = "Tim HSA",
+                Url = "https://www.fidelity.com/" + string.Join("/", Enumerable.Repeat("reimbursement-request", 12))
+            };
+            var subject = new CareRequestSubject(new DateTime(2026, 8, 24), "Julia", "Crown");
+            using var dialog = new CareRequestDialog([checking], 40m, [tim, julia], subject);
+            dialog.Show();
+            try
+            {
+                Assert.That(dialog.FormBorderStyle, Is.EqualTo(FormBorderStyle.Sizable));
+                Assert.That(dialog.ClientSize.Width, Is.GreaterThanOrEqualTo(760));
+                Assert.That(dialog.Controls.Find("ActivityDate", true).OfType<Label>().Single().Text, Is.EqualTo(subject.Date.ToString("d")));
+                Assert.That(dialog.Controls.Find("ActivityPerson", true).OfType<Label>().Single().Text, Is.EqualTo("Julia"));
+                Assert.That(dialog.Controls.Find("ActivityDescription", true).OfType<Label>().Single().Text, Is.EqualTo("Crown"));
+                Assert.That(dialog.Controls.Find("ActivityDate", true).OfType<TextBox>(), Is.Empty);
+                var source = dialog.Controls.Find("Source", true).OfType<ComboBox>().Single();
+                Assert.That(source.Items.Cast<string>(), Is.EqualTo(new[] { "Julia HSA", "Tim HSA" }));
+                var link = dialog.Controls.Find("SourceLink", true).OfType<LinkLabel>().Single();
+                Assert.That(link.Text.Replace("\u200b", ""), Is.EqualTo("https://julia.example"));
+                var line = TextRenderer.MeasureText("Ag", link.Font).Height;
+                Assert.That(link.Height, Is.GreaterThanOrEqualTo(line * 2));
+                Assert.That(link.Width, Is.GreaterThan(200));
+                source.SelectedIndex = 1;
+                Assert.That(link.Text.Replace("\u200b", ""), Does.StartWith("https://www.fidelity.com/"));
+                Assert.That(link.Height, Is.GreaterThan(line * 2));
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        }
+
+        [Test]
+        [Apartment(ApartmentState.STA)]
+        public void RequestDialog_KeepsAnAmountThatCoversAnotherActivity()
+        {
+            var checking = new BankAccount { Name = "WF Checking", Institution = "Wells Fargo", AccountNumber = "1" };
+            var crown = new CareRequestCandidate
+            {
+                ActivityId = Guid.NewGuid(),
+                Date = new DateTime(2026, 8, 24),
+                Person = "Tim",
+                Description = "Crown",
+                Ready = 100m
+            };
+            var visit = new CareRequestCandidate
+            {
+                ActivityId = Guid.NewGuid(),
+                Date = new DateTime(2026, 9, 2),
+                Person = "Julia",
+                Description = "Visit",
+                Ready = 80m
+            };
+            using var dialog = new CareRequestDialog(
+                [checking],
+                crown.Ready,
+                sources: null,
+                subject: new CareRequestSubject(crown.Date, crown.Person, crown.Description),
+                candidates: [crown, visit]);
+            dialog.Show();
+            try
+            {
+                var amount = dialog.Controls.Find("Amount", true).OfType<NumericUpDown>().Single();
+                Assert.That(amount.Maximum, Is.EqualTo(180m));
+                Assert.That(amount.Value, Is.EqualTo(100m));
+                amount.Value = 150m;
+                Assert.That(amount.Value, Is.EqualTo(150m));
+                Assert.That(dialog.Covered(), Is.EqualTo(new[] { (crown.ActivityId, 100m), (visit.ActivityId, 50m) }));
+                var grid = dialog.Controls.Find("CoveredActivities", true).OfType<DataGridView>().Single();
+                Assert.That(grid.Rows.Cast<DataGridViewRow>().Select(row => ((CoverageAmount(row), row.Cells[2].Value))),
+                    Is.EqualTo(new[] { (100m, (object)"Crown"), (50m, (object)"Visit") }));
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        }
+
+        private static decimal CoverageAmount(DataGridViewRow row) =>
+            row.Cells[3].Value is decimal amount ? amount : 0m;
+
+        [Test]
+        [Apartment(ApartmentState.STA)]
+        public void SiteDialog_OpensWideEnoughForAWebsiteAndCanGrow()
+        {
+            using var dialog = new CareSiteDialog("Cigna", "https://my.cigna.com/web/public/guest", "Insurance");
+            dialog.Show();
+            try
+            {
+                Assert.That(dialog.FormBorderStyle, Is.EqualTo(FormBorderStyle.Sizable));
+                Assert.That(dialog.ClientSize.Width, Is.GreaterThanOrEqualTo(760));
+                var website = dialog.Controls.Find("Website", true).OfType<TextBox>().Single();
+                var before = website.Width;
+                dialog.ClientSize = new Size(dialog.ClientSize.Width + 200, dialog.ClientSize.Height);
+                Assert.That(website.Width, Is.GreaterThan(before));
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        }
+
+        [Test]
+        [Apartment(ApartmentState.STA)]
+        public void ClaimDialog_StartsFromTheActivity()
+        {
+            using var dialog = new CareClaimDialog(new DateTime(2026, 8, 24), "Julia");
+            dialog.Show();
+            try
+            {
+                Assert.That(dialog.Controls.Find("ServiceDate", true).OfType<DateTimePicker>().Single().Value.Date, Is.EqualTo(new DateTime(2026, 8, 24)));
+                Assert.That(dialog.Controls.Find("Patient", true).OfType<TextBox>().Single().Text, Is.EqualTo("Julia"));
+                Assert.That(dialog.Controls.Find("Status", true).OfType<TextBox>().Single().Text, Is.EqualTo("Processed"));
+                Assert.That(dialog.Billed, Is.EqualTo(0m));
+                Assert.That(dialog.PlanPaid, Is.EqualTo(0m));
+                Assert.That(dialog.PatientResponsibility, Is.EqualTo(0m));
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        }
+
+        [Test]
+        public void Request_EnablesForAReadySelectionAndStartsAtTheSumOfTheAmounts()
+        {
+            var crown = new CareQueueActivity { Amount = 273.54m, Ready = 273.54m };
+            var visit = new CareQueueActivity { Amount = 180m, Ready = 180m };
+            var partial = new CareQueueActivity { Amount = 180m, Ready = 80m };
+            var waiting = new CareQueueActivity { Amount = 40m, Ready = 0m };
+
+            Assert.That(HealthCareForm.CanRequest([crown]), Is.True);
+            Assert.That(HealthCareForm.CanRequest([crown, visit]), Is.True);
+            Assert.That(HealthCareForm.RequestTotal([crown, visit]), Is.EqualTo(453.54m));
+            Assert.That(HealthCareForm.CanRequest([crown, partial]), Is.False);
+            Assert.That(HealthCareForm.CanRequest([crown, waiting]), Is.False);
+            Assert.That(HealthCareForm.CanRequest([]), Is.False);
+            Assert.That(HealthCareForm.RequestTotal([partial]), Is.EqualTo(80m));
+        }
+
+        [Test]
+        [Apartment(ApartmentState.STA)]
+        public void RequestDialog_DefaultsToTheSumOfTheSelectedActivities()
+        {
+            var checking = new BankAccount { Name = "WF Checking", Institution = "Wells Fargo", AccountNumber = "1" };
+            var crown = new CareRequestCandidate
+            {
+                ActivityId = Guid.NewGuid(),
+                Date = new DateTime(2026, 8, 24),
+                Person = "Tim",
+                Description = "Crown",
+                Ready = 273.54m
+            };
+            var visit = new CareRequestCandidate
+            {
+                ActivityId = Guid.NewGuid(),
+                Date = new DateTime(2026, 9, 2),
+                Person = "Julia",
+                Description = "Visit",
+                Ready = 180m
+            };
+            using var dialog = new CareRequestDialog([checking], 453.54m, candidates: [crown, visit]);
+            dialog.Show();
+            try
+            {
+                var amount = dialog.Controls.Find("Amount", true).OfType<NumericUpDown>().Single();
+                Assert.That(amount.Value, Is.EqualTo(453.54m));
+                Assert.That(dialog.Covered(), Is.EqualTo(new[]
+                {
+                    (crown.ActivityId, 273.54m),
+                    (visit.ActivityId, 180m)
+                }));
+                Assert.That(dialog.Controls.Find("CoverageNote", true).OfType<Label>().Single().Text, Does.Contain("sum of the selected activities"));
             }
             finally
             {
@@ -691,13 +923,31 @@ namespace THMS.Tests.UI
                     TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
                 Assert.That(label.ClientSize.Width, Is.GreaterThanOrEqualTo(textWidth));
 
-                var box = All(dialog).OfType<TextBox>().Single(item => item.Name == "Description");
+                var box = All(dialog).OfType<ThmsTextBox>().Single(item => item.Name == "Description");
                 var width = box.Width;
                 var height = box.Height;
                 dialog.ClientSize = new Size(dialog.ClientSize.Width + 180, dialog.ClientSize.Height + 80);
                 dialog.PerformLayout();
                 Assert.That(box.Width, Is.GreaterThan(width));
                 Assert.That(box.Height, Is.GreaterThan(height));
+                Assert.That(box.AllowDrop, Is.True);
+                Assert.That(box.AcceptsReturn, Is.True);
+                box.Text = "Visit";
+                box.SelectionStart = box.Text.Length;
+                box.InsertText(" for a crown\r\n");
+                Assert.That(box.Text, Is.EqualTo("Visit for a crown"));
+                box.Paste(new string('x', 250));
+                Assert.That(box.Text, Does.Contain("Visit for a crown"));
+                Assert.That(box.Text.Length, Is.GreaterThan(200));
+
+                using var line = new ThmsTextBox();
+                line.InsertText("One\r\nTwo");
+                Assert.That(line.AllowDrop, Is.True);
+                Assert.That(line.Text, Is.EqualTo("One Two"));
+
+                using var notes = new ThmsTextBox { ReadOnly = true, Text = "Keep" };
+                notes.InsertText("Nope");
+                Assert.That(notes.Text, Is.EqualTo("Keep"));
             }
             finally
             {

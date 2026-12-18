@@ -26,7 +26,7 @@ namespace THMS.UI.WinForms.Controls
             lblToAccount = new Label();
             cmbToAccount = new ComboBox();
             lblDescription = new Label();
-            txtDescription = new TextBox();
+            txtDescription = new ThmsTextBox();
             lblAmount = new Label();
             numAmount = new NumericUpDown();
             lblCategory = new Label();
@@ -322,7 +322,7 @@ namespace THMS.UI.WinForms.Controls
         private Label lblToAccount;
         private ComboBox cmbToAccount;
         private Label lblDescription;
-        private TextBox txtDescription;
+        private ThmsTextBox txtDescription;
         private Label lblAmount;
         private NumericUpDown numAmount;
         private Label lblCategory;

@@ -31,7 +31,7 @@ namespace THMS.UI.WinForms
         {
             _dateStart = new DateTimePicker();
             label1 = new Label();
-            _textName = new TextBox();
+            _textName = new ThmsTextBox();
             label2 = new Label();
             _dateEnd = new DateTimePicker();
             label3 = new Label();
@@ -265,7 +265,7 @@ namespace THMS.UI.WinForms
 
         private DateTimePicker _dateStart;
         private Label label1;
-        private TextBox _textName;
+        private ThmsTextBox _textName;
         private Label label2;
         private DateTimePicker _dateEnd;
         private Label label3;

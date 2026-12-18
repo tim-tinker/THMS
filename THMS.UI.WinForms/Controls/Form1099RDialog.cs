@@ -10,7 +10,7 @@ namespace THMS.UI.WinForms.Controls
         private readonly Form1099R _form;
         private readonly PersonField _person;
         private readonly NumericUpDown _taxYear = Year("TaxYear");
-        private readonly TextBox _payer = new() { Name = "Payer", MaxLength = 120 };
+        private readonly ThmsTextBox _payer = new() { Name = "Payer", MaxLength = 120 };
         private readonly NumericUpDown _gross = Money("GrossDistribution");
         private readonly NumericUpDown _taxable = Money("TaxableAmount");
         private readonly CheckBox _notDetermined = new()
@@ -20,7 +20,7 @@ namespace THMS.UI.WinForms.Controls
             AutoSize = true
         };
         private readonly NumericUpDown _withheld = Money("FederalIncomeTaxWithheld");
-        private readonly TextBox _code = new() { Name = "DistributionCode", MaxLength = 20 };
+        private readonly ThmsTextBox _code = new() { Name = "DistributionCode", MaxLength = 20 };
 
         public Form1099RDialog(
             IncomeOrchestrator income,

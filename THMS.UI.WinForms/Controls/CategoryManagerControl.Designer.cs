@@ -17,7 +17,7 @@ namespace THMS.UI.WinForms.Controls
         {
             splitMain = new SplitContainer();
             gridCategories = new DataGridView();
-            txtSearch = new TextBox();
+            txtSearch = new ThmsTextBox();
             splitDetail = new SplitContainer();
             gridPeriods = new DataGridView();
             lblPeriodHint = new Label();
@@ -166,7 +166,7 @@ namespace THMS.UI.WinForms.Controls
         #endregion
 
         private SplitContainer splitMain;
-        private TextBox txtSearch;
+        private ThmsTextBox txtSearch;
         private DataGridView gridCategories;
         private SplitContainer splitDetail;
         private Label lblPeriodHint;

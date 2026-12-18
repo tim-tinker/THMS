@@ -144,6 +144,25 @@ namespace THMS.Data.Stores.SQLite
             _table.UpsertClaimColumnMap(conn, map);
         }
 
+        public IReadOnlyList<CareSite> GetSites()
+        {
+            using var conn = Open();
+            return _table.GetSites(conn);
+        }
+
+        public void SaveSite(CareSite site)
+        {
+            Touch(site);
+            using var conn = Open();
+            _table.UpsertSite(conn, site);
+        }
+
+        public void DeleteSite(Guid id)
+        {
+            using var conn = Open();
+            _table.DeleteSite(conn, id);
+        }
+
         private static void Touch(BaseDomainModel model)
         {
             if (model.Id == Guid.Empty)

@@ -104,6 +104,43 @@ namespace THMS.UI.WinForms.Controls
                 var longest = items.Max(item => TextRenderer.MeasureText(item.Label, combo.Font).Width);
                 combo.DropDownWidth = Math.Max(combo.Width, longest + SystemInformation.VerticalScrollBarWidth);
             }
+
+            ShowAmpersands(combo);
+        }
+
+        public static void ShowAmpersands(ComboBox combo)
+        {
+            if (!_ampersandCombos.Add(combo))
+                return;
+
+            combo.DrawMode = DrawMode.OwnerDrawFixed;
+            combo.DrawItem += DrawAmpersandItem;
+            combo.Disposed += (_, _) => _ampersandCombos.Remove(combo);
+        }
+
+        internal static string MenuLabel(string text) => text.Replace("&", "&&", StringComparison.Ordinal);
+
+        private static readonly HashSet<ComboBox> _ampersandCombos = [];
+
+        private static void DrawAmpersandItem(object? sender, DrawItemEventArgs e)
+        {
+            if (sender is not ComboBox combo)
+                return;
+
+            e.DrawBackground();
+            if (e.Index >= 0 && e.Index < combo.Items.Count)
+            {
+                var bounds = new Rectangle(e.Bounds.X + 2, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 2), e.Bounds.Height);
+                TextRenderer.DrawText(
+                    e.Graphics,
+                    combo.GetItemText(combo.Items[e.Index]),
+                    e.Font,
+                    bounds,
+                    e.ForeColor,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            }
+
+            e.DrawFocusRectangle();
         }
 
         public static ContextMenuStrip CreateAssignMenu(
@@ -179,7 +216,7 @@ namespace THMS.UI.WinForms.Controls
             Guid? suggestedId,
             Action<ExpenseCategory> onAssign)
         {
-            var text = category.Name;
+            var text = MenuLabel(category.Name);
             if (currentId is null && suggestedId == category.Id)
                 text += " (suggested)";
 
@@ -197,7 +234,7 @@ namespace THMS.UI.WinForms.Controls
 
             // A parent item with a submenu does not raise Click. Offer the parent
             // itself as the first entry so it can be assigned.
-            var self = new ToolStripMenuItem(category.Name)
+            var self = new ToolStripMenuItem(MenuLabel(category.Name))
             {
                 Tag = category.Id,
                 Checked = currentId == category.Id

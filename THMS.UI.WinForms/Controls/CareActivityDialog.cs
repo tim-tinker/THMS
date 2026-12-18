@@ -9,10 +9,10 @@ namespace THMS.UI.WinForms.Controls
         private readonly ComboBox _person = new() { Name = "Person", DropDownStyle = ComboBoxStyle.DropDown };
         private readonly DateTimePicker _date = new() { Name = "OccurredOn", Format = DateTimePickerFormat.Short };
         private readonly ComboBox _kind = new() { Name = "Kind", DropDownStyle = ComboBoxStyle.DropDownList };
-        private readonly TextBox _description = new()
+        private readonly ThmsTextBox _description = new()
         {
             Name = "Description",
-            MaxLength = 200,
+            AcceptsReturn = true,
             Multiline = true,
             ScrollBars = ScrollBars.Vertical,
             MinimumSize = new Size(280, 52)

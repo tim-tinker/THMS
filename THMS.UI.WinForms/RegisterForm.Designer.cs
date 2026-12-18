@@ -1,3 +1,5 @@
+using THMS.UI.WinForms.Controls;
+
 namespace THMS.UI.WinForms
 {
     partial class RegisterForm
@@ -33,7 +35,7 @@ namespace THMS.UI.WinForms
         private FlowLayoutPanel pnlStatementButtons;
         private Controls.ThmsButton btnAddStatement;
         private Label lblDescriptionSearch;
-        private TextBox txtDescriptionSearch;
+        private ThmsTextBox txtDescriptionSearch;
         private Controls.CategoryManagerControl categoryManager;
         private Controls.RecurringRulesControl recurringRules;
         private Controls.HistoryPeriodBar historyBar;
@@ -77,7 +79,7 @@ namespace THMS.UI.WinForms
             pnlStatementButtons = new FlowLayoutPanel();
             btnAddStatement = new Controls.ThmsButton();
             lblDescriptionSearch = new Label();
-            txtDescriptionSearch = new TextBox();
+            txtDescriptionSearch = new ThmsTextBox();
             categoryManager = new Controls.CategoryManagerControl();
             recurringRules = new Controls.RecurringRulesControl();
             historyBar = new Controls.HistoryPeriodBar();

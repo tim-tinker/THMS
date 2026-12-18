@@ -596,6 +596,7 @@ namespace THMS.UI.WinForms.Controls
             combo.DisplayMember = nameof(CategoryListItem.Label);
             combo.DataSource = items;
             combo.DropDownWidth = Math.Max(combo.Width, 320);
+            CategoryTreeUi.ShowAmpersands(combo);
             CategoryListItem? match = selectSplit
                 ? items.FirstOrDefault(i => i.Action == CategoryListAction.Split)
                 : items.FirstOrDefault(i => i.Action == CategoryListAction.None && i.CategoryId == selectedId);

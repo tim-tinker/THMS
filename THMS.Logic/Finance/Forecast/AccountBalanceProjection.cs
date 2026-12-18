@@ -171,7 +171,7 @@ namespace THMS.Logic.Finance.Forecast
                 transactions.GetAllRecurringSingleRules(),
                 transactions.GetAllRecurringTransferRules());
             var expected = singles.Cast<BaseTransaction>().Concat(transfers).ToList();
-            foreach (var row in forecast.Where(row => row.Date.Date <= through && !CoveredByExpected(row, expected)))
+            foreach (var row in ForecastCoverage.ExceptCovered(forecast, expected).Where(row => row.Date.Date <= through))
             {
                 if (account is MortgageAccount && row.LoanAmount is null && (row.EscrowAmount is not null || row.Amount < 0))
                     continue;
@@ -236,7 +236,7 @@ namespace THMS.Logic.Finance.Forecast
                 transactions.GetAllRecurringSingleRules(),
                 transactions.GetAllRecurringTransferRules());
             var expected = singles.Cast<BaseTransaction>().Concat(transfers).ToList();
-            foreach (var row in forecast.Where(row => row.Date.Date <= through && !CoveredByExpected(row, expected)))
+            foreach (var row in ForecastCoverage.ExceptCovered(forecast, expected).Where(row => row.Date.Date <= through))
             {
                 if (row.EscrowAmount is decimal escrow && escrow != 0)
                 {
@@ -267,21 +267,6 @@ namespace THMS.Logic.Finance.Forecast
             || transactions.GetAllFutureSingleTransactions().Any(item =>
                 item.Origin == ExpectedOrigin.StatementPay && item.OriginId == statement.Id)
             || PaymentPlanCoverage.Covers(transactions.GetAllRecurringTransferRules(), statement.AccountId, asOf);
-
-        private static bool CoveredByExpected(UnifiedTransactionView row, IReadOnlyList<BaseTransaction> expected) =>
-            expected.Any(item =>
-            {
-                var accountsMatch = item switch
-                {
-                    FutureSingleTransaction single => single.AccountId == row.AccountId,
-                    FutureTransferTransaction transfer =>
-                        transfer.FromAccountId == row.AccountId || transfer.ToAccountId == row.AccountId,
-                    _ => false
-                };
-                return accountsMatch
-                    && Math.Abs(Math.Abs(item.Amount) - Math.Abs(row.Amount)) <= RecurringRulePattern.AmountTolerance
-                    && Math.Abs((item.Date.Date - row.Date.Date).TotalDays) <= BillsOrchestrator.MatchDayTolerance;
-            });
 
         private static bool AffectsSingle(FutureSingleTransaction item, Guid accountId) =>
             SplitTransactionMath.AffectsAccount(item, accountId);

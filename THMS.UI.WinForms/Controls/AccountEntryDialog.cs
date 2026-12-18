@@ -4,6 +4,7 @@ using THMS.Logic.Finance.Categories;
 using THMS.Logic.Finance.Transactions;
 using THMS.Logic.Orchestrators;
 using THMS.Logic.Orchestrators.Finance;
+using THMS.Logic.ViewModels.Finance;
 
 namespace THMS.UI.WinForms.Controls
 {
@@ -11,7 +12,7 @@ namespace THMS.UI.WinForms.Controls
     {
         private readonly NumericUpDown _amount = new();
         private readonly DateTimePicker _date = new();
-        private readonly TextBox _description = new();
+        private readonly ThmsTextBox _description = new();
         private readonly ComboBox _category = new();
         private readonly ComboBox? _sleeve;
         private readonly Label? _sleeveLabel;
@@ -64,9 +65,10 @@ namespace THMS.UI.WinForms.Controls
             IEnumerable<SplitTransactionRow>? existingSplits = null,
             bool chooseMortgageSleeve = false,
             MortgageSleeve mortgageSleeve = MortgageSleeve.None,
-            Guid? fundingAccountId = null)
+            Guid? fundingAccountId = null,
+            IReadOnlyList<TransactionDetailLine>? details = null)
         {
-            Text = "Transaction Details";
+            Text = details?.FirstOrDefault(line => line.Label == "Type")?.Value ?? "Transaction Details";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = false;
@@ -183,6 +185,8 @@ namespace THMS.UI.WinForms.Controls
             _header.Controls.Add(_category);
             BindCategories();
             y += _category.Height + fieldGap;
+            if (details is { Count: > 0 })
+                y = AddDetails(details, y, margin, contentWidth);
             _headerHeightWithoutSleeve = y;
 
             if (_sleeve is not null)
@@ -335,6 +339,7 @@ namespace THMS.UI.WinForms.Controls
                 ? 0
                 : items.Max(item => TextRenderer.MeasureText(item.Label, _category.Font).Width);
             _category.DropDownWidth = Math.Max(_category.Width, longest + SystemInformation.VerticalScrollBarWidth);
+            CategoryTreeUi.ShowAmpersands(_category);
 
             var showSplit = HasPendingSplits || _displaySplit;
             CategoryListItem? match = showSplit
@@ -462,6 +467,53 @@ namespace THMS.UI.WinForms.Controls
             _categories = categories;
             _splits.SetCategories(categories);
             BindCategories();
+        }
+
+        private int AddDetails(IReadOnlyList<TransactionDetailLine> details, int y, int margin, int contentWidth)
+        {
+            y += 4;
+            var heading = FieldLabel("Details");
+            heading.Left = margin;
+            heading.Top = y;
+            _header.Controls.Add(heading);
+            y += heading.Height + 6;
+
+            const int labelWidth = 120;
+            var valueWidth = contentWidth - labelWidth - 12;
+            foreach (var line in details)
+            {
+                var valueSize = TextRenderer.MeasureText(
+                    line.Value,
+                    HintFont,
+                    new Size(valueWidth, int.MaxValue),
+                    TextFormatFlags.WordBreak);
+                var rowHeight = Math.Max(18, valueSize.Height);
+                _header.Controls.Add(new Label
+                {
+                    Text = line.Label,
+                    Font = HintFont,
+                    ForeColor = Color.FromArgb(90, 90, 90),
+                    AutoSize = false,
+                    Left = margin,
+                    Top = y,
+                    Width = labelWidth,
+                    Height = rowHeight
+                });
+                _header.Controls.Add(new Label
+                {
+                    Text = line.Value,
+                    Font = HintFont,
+                    ForeColor = Color.Black,
+                    AutoSize = false,
+                    Left = margin + labelWidth,
+                    Top = y,
+                    Width = valueWidth,
+                    Height = rowHeight
+                });
+                y += rowHeight + 4;
+            }
+
+            return y + 8;
         }
 
         private static Label FieldLabel(string text) =>
